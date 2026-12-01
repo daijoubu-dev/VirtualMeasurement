@@ -60,6 +60,8 @@ const seasonOf = p => ((p.pickem ||= {})[currentSeason()] ||= {});
 
 // pay out every pick whose game is final (each profile is saved once, and only if something changed)
 function settle() {
+  // a season that just ended is ranked first: paying season coins starts the new season's section, which would drop the old one
+  require('./ultimate_api').finalizeSeasons();
   const games = Object.fromEntries(schedule().map(g => [g.id, g]));
   for (const p0 of profiles.all()) {
     const mine = p0.pickem?.[currentSeason()]; if (!mine) continue;

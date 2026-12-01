@@ -623,6 +623,7 @@
   const DAY = 864e5;
   const SEASON = {
     epoch: Date.UTC(2026, 10, 22, 5), days: 14, // Season 1 started Sunday, November 22, 2026 at midnight US Eastern
+    firstEnds: Date.UTC(2026, 11, 2, 7) - Date.UTC(2026, 10, 22, 5), // Season 1 was cut short: it ends at midnight Mountain, the night of Tuesday, December 1. Season 2 starts then and still ends December 20, so every later season keeps its dates
     coins: 500, daily: 200, win: 60, loss: 20, // season coins: to start, a day, a game against a player
     xp: { win: 100, loss: 40, botWin: 40, botLoss: 15 }, doubleXp: 3, // the first 3 games of a day give double XP
     milestones: [
@@ -688,8 +689,12 @@
     }
     return out;
   }
-  const seasonNow = (t = Date.now(), epoch = SEASON.epoch) => (t < epoch ? 0 : Math.floor((t - epoch) / (SEASON.days * DAY)) + 1);
-  const seasonSpan = (n, epoch = SEASON.epoch) => ({ starts: epoch + (n - 1) * SEASON.days * DAY, ends: epoch + n * SEASON.days * DAY });
+  const seasonStart = (n, epoch) => epoch + (n === 2 ? SEASON.firstEnds : (n - 1) * SEASON.days * DAY);
+  const seasonNow = (t = Date.now(), epoch = SEASON.epoch) => { if (t < epoch) return 0; const n = Math.floor((t - epoch) / (SEASON.days * DAY)) + 1; return n === 1 && t >= seasonStart(2, epoch) ? 2 : n; };
+  const seasonSpan = (n, epoch = SEASON.epoch) => ({ starts: seasonStart(n, epoch), ends: seasonStart(n + 1, epoch) });
+  // what a card sells for (n: the season, in seasonal mode). When every card is a Mythic they're not worth much: a pack mustn't sell for more than it costs
+  const ALL_MYTHIC_SELL = 5;
+  const sellValue = (c, n = 0) => (n && seasonPlan(n).mods.allMythic ? ALL_MYTHIC_SELL : rarityOf(c.gr).sell);
   // what a milestone gives, in words
   const milestoneText = (m, n) => (m.pts ? `${m.pts.toLocaleString()} points` : m.pack ? `${m.n > 1 ? m.n + ' ' : ''}${PACKS[m.pack].name}${m.n > 1 ? 's' : ''}` : m.title ? `"${seasonPlan(n).name} Veteran" title` : `${seasonPlan(n).name} Mythic`);
   // each season's two Mythic editions, the same for everyone: one for finishing the milestones, one for the champion
@@ -790,7 +795,7 @@
     return out;
   }
 
-  const out = { styleOf, mainStyle, planGr, STYLE_MAX, LEGENDS, legendCard, SEASONS, seasonPlan, seasonName, seasonPools, BOT_CAP, LOOKS, readOdds, liveRead, LIVE, MOMENTS, OFF_CALLS, DEF_CALLS, liveMoments, finalKind, callsFor, callOdds, liveResolve, cardFits, coachMult, OFF_FIT, DEF_FIT, avgGr, SEASON, seasonNow, seasonSpan, milestoneText, seasonCards, SLOTS, STAFF, REQUIRED, GROUPS, NAMES, RARITY, rarityOf, PACKS, DAILY, REWARD, GAME_CARD, TEAM_PACK, COLLECTION_PTS, makeCollections, openTeamPack, gameCard, photos, teamKey, SET_CAP, baseKey, TRADE_UP, TRADE_N, tradeUpCard, BACKUP, NO_COACH, HFA, BOTS, botOdds, botPay, COMP, compCost, compCheck, compBest, SEASON_REWARD, TACTICS, DEFAULT_PLAN, VS,
+  const out = { sellValue, styleOf, mainStyle, planGr, STYLE_MAX, LEGENDS, legendCard, SEASONS, seasonPlan, seasonName, seasonPools, BOT_CAP, LOOKS, readOdds, liveRead, LIVE, MOMENTS, OFF_CALLS, DEF_CALLS, liveMoments, finalKind, callsFor, callOdds, liveResolve, cardFits, coachMult, OFF_FIT, DEF_FIT, avgGr, SEASON, seasonNow, seasonSpan, milestoneText, seasonCards, SLOTS, STAFF, REQUIRED, GROUPS, NAMES, RARITY, rarityOf, PACKS, DAILY, REWARD, GAME_CARD, TEAM_PACK, COLLECTION_PTS, makeCollections, openTeamPack, gameCard, photos, teamKey, SET_CAP, baseKey, TRADE_UP, TRADE_N, tradeUpCard, BACKUP, NO_COACH, HFA, BOTS, botOdds, botPay, COMP, compCost, compCheck, compBest, SEASON_REWARD, TACTICS, DEFAULT_PLAN, VS,
     planOf, randomPlan, makePools, openPack, ratings, expected, simGame, makeBot, simSeason };
   if (typeof module !== 'undefined' && module.exports) module.exports = out; else root.VM_UT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

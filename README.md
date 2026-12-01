@@ -162,7 +162,7 @@ Collect player cards, build a team, queue it up and let someone challenge it. Ne
   - Every 👑 Legendary and 🌈 Mythic card (from packs, games and collections), with who got it, when and how, plus a count of who has one.
   - Legendaries opened before the log existed are added once, marked "before the log started".
   - Your own record row leaves out games you haven't watched yet.
-- **🗓️ Seasonal mode:** the switch above the page ("🃏 Permanent | 🗓️ Seasonal") flips to a two-week season where everyone starts from nothing. Season 1 started Sunday, November 22, 2026 at midnight Eastern (ending December 6); a new one starts every 14 days.
+- **🗓️ Seasonal mode:** the switch above the page ("🃏 Permanent | 🗓️ Seasonal") flips to a two-week season where everyone starts from nothing. Season 1 started Sunday, November 22, 2026 at midnight Eastern and was cut short: it ends at midnight Mountain on the night of December 1, 2026. Season 2 runs from then to December 20; after that a new one starts every 14 days.
   - A season has its own cards, lineup, record and 🪙 coins (not points): the same free starter pack for everyone, 500 coins to start, 200 free a day, +60 a win and +20 a loss against players, bot wins pay coins, and every right 🎯 Pick'em pick adds 50 (an edge for good pickers). The only pack is the Season pack (100 coins, Standard pack odds). Cards sell for coins. No trade-ups, collections, competitive lineups or schedule runs; the team name is shared.
   - Seasonal games have their own queue and results: a seasonal team can only be challenged from seasonal mode, and game cards go to your season collection.
   - ✨ XP: 100 a win and 40 a loss against players, 40 / 15 against bots, and your first 3 games each day count double. XP fills a milestone track whose rewards are **permanent** (your points and main collection): 500 points (250 XP), a Premium pack (600), 1,000 points (1,000), a Legend pack (1,500), 2,000 points (2,100), a "Season N Veteran" title (2,800), 2 Legend packs (3,600) and that season's 🌈 Mythic (4,500), a season-stamped 99 edition of a star.
@@ -171,8 +171,8 @@ Collect player cards, build a team, queue it up and let someone challenge it. Ne
   - 📋 **The season plan** (`SEASONS` in `app/ultimate.js`). Every season has a name, and the seasonal tab shows its rules:
     | # | Dates | Name | Special rule | Reward Mythics (track / champion) |
     |---|---|---|---|---|
-    | 1 | Nov 22 – Dec 6 | 🏈 Opening Drive | none | Lamar Jackson 2019 / Marshall Faulk 2000 |
-    | 2 | Dec 6 – Dec 20 | 🌈 Mythic Madness | every pack card is a Mythic 99 | 👑 Jerry Rice 1995 / Joe Montana 1989 |
+    | 1 | Nov 22 – Dec 1 | 🏈 Opening Drive | none | Lamar Jackson 2019 / Marshall Faulk 2000 |
+    | 2 | Dec 2 – Dec 20 | 🌈 Mythic Madness | every pack card is a Mythic 99 (they sell for 5 coins) | 👑 Jerry Rice 1995 / Joe Montana 1989 |
     | 3 | Dec 20 – Jan 3 | ⚔ The Gauntlet | competitive lineups only, for every game | 👑 Reggie White 1987 / Lawrence Taylor 1986 |
     | 4 | Jan 3 – Jan 17 | 📼 Throwback | only 1999–2009 cards in packs | 👑 Walter Payton 1977 / Dan Marino 1984 |
     | 5 | Jan 17 – Jan 31 | 📺 Prime Time | only the newest season's cards (2025) | 👑 Barry Sanders 1997 / Deion Sanders 1994 |

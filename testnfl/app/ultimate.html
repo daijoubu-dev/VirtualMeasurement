@@ -477,7 +477,7 @@ function drawColl() {
   for (const c of me.cards) { if (!groups.has(c.k)) groups.set(c.k, []); groups.get(c.k).push(c); }
   // duplicates: every copy after the first (keeping the one in your lineup)
   const dupes = [...groups.values()].flatMap(cs => cs.sort((a, b) => inLineup.has(b.u) - inLineup.has(a.u)).slice(1)).filter(c => !inLineup.has(c.u));
-  const dupePts = dupes.reduce((a, c) => a + UT.rarityOf(c.gr).sell, 0);
+  const dupePts = dupes.reduce((a, c) => a + UT.sellValue(c, VMCards.season), 0);
   const shown = [...groups.values()].map(cs => cs[0]).filter(c => FILTER === 'All' || c.g === FILTER).sort((a, b) => b.gr - a.gr);
   $('coll').innerHTML = `<h2>🗂 ${SEA() ? `${esc(me.season.plan.name)} cards` : 'Collection'} · ${me.cards.length} cards, ${groups.size} different</h2>
     <div class="filters"><div class="seg" id="fseg">${['All', ...UT.GROUPS].map(g => `<button class="${g === FILTER ? 'on' : ''}" data-f="${g}">${g}</button>`).join('')}</div>
@@ -493,7 +493,7 @@ function drawColl() {
   $('sellDupes').onclick = async () => { if (confirm(`Sell ${dupes.length} duplicate cards for ${dupePts} ${unit()}?`) && await act('sell', { uids: dupes.map(c => c.u) })) drawAll(); };
   $('coll').querySelectorAll('button[data-sell]').forEach(b => (b.onclick = async e => {
     e.stopPropagation(); const c = me.cards.find(x => x.u === b.dataset.sell); if (!c) return;
-    if (confirm(`Sell ${c.n} (${c.s}) for ${UT.rarityOf(c.gr).sell} ${unit()}?`) && await act('sell', { uids: [c.u] })) drawAll();
+    if (confirm(`Sell ${c.n} (${c.s}) for ${UT.sellValue(c, VMCards.season)} ${unit()}?`) && await act('sell', { uids: [c.u] })) drawAll();
   }));
 }
 
@@ -978,7 +978,7 @@ function listCard() {
   $('mbody').querySelectorAll('[data-lc]').forEach(el => (el.onclick = () => {
     pick = me.cards.find(c => c.u === el.dataset.lc);
     $('mbody').querySelectorAll('[data-lc]').forEach(x => x.classList.toggle('sel', x === el));
-    $('lprice').hidden = false; $('lpts').min = UT.rarityOf(pick.gr).sell; $('lpts').value ||= UT.rarityOf(pick.gr).sell * 10; $('lpts').focus();
+    $('lprice').hidden = false; $('lpts').min = UT.sellValue(pick, VMCards.season); $('lpts').value ||= UT.sellValue(pick, VMCards.season) * 10; $('lpts').focus();
   }));
   if ($('lgo')) $('lgo').onclick = async () => { if (pick && await act('list', { uid: pick.u, price: +$('lpts').value }, $('lerr'))) { closeModal(); load(); } };
 }
@@ -1044,6 +1044,7 @@ const closeModal = () => { $('modal').hidden = true; if (PLAN_DONE) { const f = 
 $('mx').onclick = closeModal; $('modal').onclick = e => { if (e.target === $('modal')) closeModal(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 function drawAll() {
+  VMCards.season = SEA() ? S.seasonInfo?.n || 0 : 0; // (sell values)
   drawModebar(); drawHero(); drawLineup(); drawPacks(); drawColl(); drawPlay(); drawBots();
   drawMarket();
   if (SEA()) { drawSea(); if (S.me?.schedule) drawSeason(); } else { drawCols(); drawSeason(); drawLeaders(); }

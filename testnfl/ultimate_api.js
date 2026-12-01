@@ -436,7 +436,7 @@ const ACTIONS = {
     const sold = ut.cards.filter(c => uids.has(c.u) && !inLineup.has(c.u));
     if (!sold.length) throw new Error('Nothing to sell (cards in your lineup can\'t be sold).');
     ut.cards = ut.cards.filter(c => !sold.includes(c));
-    const pts = sold.reduce((a, c) => a + UT.rarityOf(c.gr).sell, 0);
+    const pts = sold.reduce((a, c) => a + UT.sellValue(c, ctx.mode === 'season' ? ut.n : 0), 0);
     ctx.earn(pts, `Ultimate Team: sold ${sold.length} card${sold.length > 1 ? 's' : ''}`, { sale: true });
   },
   queue(p, b, out, ctx) {
@@ -554,7 +554,8 @@ const ACTIONS = {
     if (held(ut).has(c.u)) throw new Error('Take it out of your lineups first.');
     const r = UT.rarityOf(c.gr), ok = sea ? SEA_MARKET_RARITIES : MARKET_RARITIES;
     if (!ok.includes(r.key)) throw new Error(`Only ${sea ? 'Epic, Legendary and Mythic' : 'Legendary and Mythic'} cards go on the market. Trade the rest with 🤝 trade offers.`);
-    if (!(price >= r.sell && price <= MAX_PRICE)) throw new Error(`Price it between ${r.sell} and ${MAX_PRICE.toLocaleString()} ${U}.`);
+    const min = UT.sellValue(c, sea ? ut.n : 0);
+    if (!(price >= min && price <= MAX_PRICE)) throw new Error(`Price it between ${min} and ${MAX_PRICE.toLocaleString()} ${U}.`);
     const m = readJson(MARKET, []), mine = m.filter(x => x.pid === p.id && (sea ? x.seasonal === ut.n : !x.seasonal));
     if (mine.length >= MAX_LISTINGS) throw new Error(`You can have ${MAX_LISTINGS} cards on the market at once.`);
     ut.cards = ut.cards.filter(x => x !== c);

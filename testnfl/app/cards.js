@@ -6,7 +6,7 @@
 // Needs ultimate.js (window.VM_UT) loaded before it.
 (function () {
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const VMCards = window.VMCards = { logos: {}, colors: {}, flipped: new Set() }; // flipped: the cards showing their back (kept through redraws)
+  const VMCards = window.VMCards = { logos: {}, colors: {}, flipped: new Set(), season: 0 }; // flipped: the cards showing their back (kept through redraws)
   // a picture that doesn't load moves on to the next one (ESPN → NFL.com → team logo), and the box goes when none do
   window.nextPic = function (img) {
     const rest = (img.dataset.alt || '').split(' ').filter(Boolean);
@@ -27,7 +27,7 @@
         <div class="bk-n">Points a game this card adds to those plans: its grade against a 65 average, plus its style (from its real season: a deep threat is better at shot plays, a sack artist at the blitz…). The same goes for live calls.</div>`;
     }
     return `<div class="cback"><div class="bk-h"><b>${esc(c.n)}</b><span>${c.s} ${esc(c.t)} · ${esc(POS_LABEL[c.g] || c.g)} · <b style="color:var(--rc)">${c.gr}</b> ${r.name}</span></div>${body}
-      ${c.l ? `<div class="bk-l">${esc(c.l)}</div>` : ''}<div class="bk-f">Sells for ${r.sell} · ↻ to flip back</div></div>`;
+      ${c.l ? `<div class="bk-l">${esc(c.l)}</div>` : ''}<div class="bk-f">Sells for ${U.sellValue(c, VMCards.season)} · ↻ to flip back</div></div>`;
   }
   function html(c, { slot, extra = '', cls = '', count = 0, sell = null } = {}) { // sell: the id of a copy that can be sold
     const r = window.VM_UT.rarityOf(c.gr), full = r.key === 'mythic', pics = window.VM_UT.photos(c, VMCards.logos, full), isLogo = !c.h, tk = window.VM_UT.teamKey(c.t), logo = VMCards.logos?.[tk];
@@ -40,7 +40,7 @@
         ${full ? '<div class="holo"></div><div class="spark"></div>' : ''}
         <div class="cbadge"><span class="gr">${c.gr}</span><span class="pos">${esc(slot || POS_LABEL[c.g] || c.g)}</span>${logo && !isLogo ? `<img class="tm" src="${esc(logo.replace('/i/teamlogos/', '/combiner/i?img=/i/teamlogos/').replace(/\.png$/, '.png&w=64&h=64'))}" alt="${esc(c.t)}" loading="lazy" onerror="this.remove()">` : ''}</div>
         <div class="plate"><div class="nm ${c.n.length > 17 ? 'long' : ''}">${split ? `<span class="fn">${esc(words[0])} </span>${esc(words.slice(1).join(' '))}` : esc(c.n)}</div><div class="yr">${c.s} ${esc(c.t)}</div>${c.ed ? `<div class="ed">🏆 ${esc(c.ed)} edition</div>` : c.set ? `<div class="ed set">${esc(c.set)} set card</div>` : ''}<div class="ln">${esc(c.l)}</div>${(() => { const k = window.VM_UT.mainStyle?.(c), T = k && (window.VM_UT.TACTICS.off[k] || window.VM_UT.TACTICS.def[k]); return T ? `<div class="sty" title="Plays best in ${esc(T.name)} (its stats)">${T.icon} ${esc(T.name)}</div>` : ''; })()}
-          <div class="ft"><span>${full ? '✦ ' : ''}${r.name}</span>${sell ? `<button class="btn sm" data-sell="${sell}">Sell · ${r.sell}</button>` : ''}</div></div>
+          <div class="ft"><span>${full ? '✦ ' : ''}${r.name}</span>${sell ? `<button class="btn sm" data-sell="${sell}">Sell · ${window.VM_UT.sellValue(c, VMCards.season)}</button>` : ''}</div></div>
       </div></div>`;
   }
   // ↻ flips a card (and nothing else happens: no picking, selling or pack flipping)
