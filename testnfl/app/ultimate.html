@@ -206,6 +206,9 @@
   .mres.good { border-color: #16a34a; background: color-mix(in srgb, #16a34a 12%, transparent); } .mres.bad { border-color: #dc2626; background: color-mix(in srgb, #dc2626 10%, transparent); }
   .callb .pc { font-size: 11.5px; color: var(--gold); font-weight: 700; } .callb.sel { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); opacity: 1 !important; }
   .waiting { text-align: center; padding: 16px; font-weight: 700; } .waiting .s { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 4px; } .tleft { font-variant-numeric: tabular-nums; }
+  .coin { font-size: 46px; animation: spin1 1s ease-out; display: inline-block; } @keyframes spin1 { from { transform: rotateY(1440deg) scale(.3); } }
+  .tossbox { text-align: center; padding: 18px; } .tossbox .t { font-size: 18px; font-weight: 850; margin: 6px 0; } .tossbox .s { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  .scout { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; text-align: left; } @media (max-width: 760px) { .scout { grid-template-columns: 1fr; } } .scout .cards { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
   .pvpbar { position: sticky; top: 0; z-index: 30; }
   .recap { max-width: 760px; margin: 12px auto 0; font-size: 13px; } .recap div { padding: 3px 0; border-top: 1px solid var(--border); }
   .mread { margin: -4px 0 10px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); font-size: 13.5px; }
@@ -588,6 +591,11 @@ function pickPlan(title, goLabel) {
 }
 const planText = p => p ? ['off', 'def', 'tempo'].map(k => { const t = UT.TACTICS[k][p[k]]; return t ? `${t.icon} ${t.name}` : ''; }).join(' · ') : '';
 
+// ---------- 👀 scouting a team: its players, ratings, how it suits each plan, and its perks (its game plan stays secret) ----------
+function scout(name, C) {
+  $('mbody').innerHTML = `<h2 style="margin:0 0 10px">👀 ${esc(name)}</h2><div class="scout"><div class="cards">${UT.SLOTS.filter(([s]) => C[s]).map(([s]) => cardHtml(C[s], { slot: s })).join('')}</div>${lineupStats(C, UT.ratings(C))}</div>`;
+  $('modal').hidden = false;
+}
 // ---------- play: the queue, results and the game ----------
 const sideName = x => `${esc(x.abbr)} · ${esc(x.team)}`;
 function drawPlay() {
@@ -595,6 +603,8 @@ function drawPlay() {
   // games someone played against your queued team
   const unseen = (me?.unseen || []).map(id => S.games.find(g => g.gid === id)).filter(Boolean);
   $('unseen').innerHTML = unseen.slice(0, 3).map(g => `<div class="banner"><span>⚔ <b>${sideName(g.away)}</b> challenged your team ${ago(g.at)}. Watch to find out how it went.</span><button class="btn go sm" data-watch="${g.gid}">▶ Watch</button></div>`).join('');
+  $('unseen').insertAdjacentHTML('afterbegin', (me?.pvpGames || []).map(g => `<div class="banner"><span>⏸ Live game vs <b>${esc(g.opp)}</b>${g.seasonal ? ' 🗓️' : ''} · ${g.us}-${g.them} · play ${g.i + 1} of ${g.n} · ${g.yourTurn ? '<b>your call</b>' : 'waiting for them'}</span><button class="btn sm ${g.yourTurn ? 'go' : ''}" data-saved="${g.id}">▶ Open</button></div>`).join(''));
+  $('unseen').querySelectorAll('[data-saved]').forEach(b => (b.onclick = () => { PVP_OPEN = b.dataset.saved; PVP_KEY = ''; pvpTick(); }));
   // the queue
   const mine = S.queue.find(q => q.pid === myId), others = S.queue.filter(q => q.pid !== myId);
   const myCards = me ? lineupCards(me) : {};
@@ -605,10 +615,11 @@ function drawPlay() {
       : mine ? `<button class="btn" id="unqueue">✕ Take my team off the queue</button><div class="s">${mine.competitive ? `${COMP_BADGE} ` : ''}${mine.balanced ? `${BAL_BADGE} ` : ''}${mine.live ? `${LIVE_BADGE} ` : ''}Your team is waiting for a challenger (queued ${ago(mine.at)}). ${mine.live ? 'Keep this page open: you have 3 minutes to get ready when someone comes.' : "You'll get a replay when someone plays it."}</div>`
       : `<button class="btn go" id="enqueue" ${isFull(me) || (!SEA() && !me.compErr) ? '' : 'disabled'}>📣 Queue up my team</button>
         ${SEA() ? '' : `<label class="balchk" data-tip="<b>⚔ Competitive game</b>Plays your competitive lineup (the 🃏 Lineup tab), against the challenger's. Double points for both teams. Your team is marked ⚔ on the queue."><input type="checkbox" id="competitive" ${me.competitive ? 'checked' : ''} ${me.compErr ? 'disabled' : ''}> ⚔ Competitive (double points)${me.compErr ? ` <span class="muted">· set up your competitive lineup first</span>` : ''}</label>`}
-        <label class="balchk" data-tip="<b>⚖️ Balanced game</b>No game plans for either side: you skip the plan screen, and so does whoever challenges you. Your team is marked ⚖️ on the queue."><input type="checkbox" id="balanced" ${me.balanced ? 'checked' : ''}> ⚖️ Balanced game (no game plans)</label>${me.livePvp ? `<label class="balchk" data-tip="<b>🎮 Live game</b>You both make the calls at 8 key moments, four with the ball each. You have to be here: when someone challenges, you get 3 minutes to say you're ready, then 75 seconds a call. Double rewards."><input type="checkbox" id="liveq"> 🎮 Live (you both make the calls · double rewards)</label>` : ''}<div class="s">${isFull(me) ? 'Anyone can challenge it. You host (home field), and the game is played the moment they accept.' : 'Fill every spot in your lineup first.'}</div>`}</div>
+        <label class="balchk" data-tip="<b>⚖️ Balanced game</b>No game plans for either side: you skip the plan screen, and so does whoever challenges you. Your team is marked ⚖️ on the queue."><input type="checkbox" id="balanced" ${me.balanced ? 'checked' : ''}> ⚖️ Balanced game (no game plans)</label>${me.livePvp ? `<label class="balchk" data-tip="<b>🎮 Live game</b>You both make the calls at 8 key moments, four with the ball each. You have to be here: when someone challenges, you get 3 minutes to say you're ready. Then a coin toss, and 75 seconds a call. If someone gets busy the game is saved, with no clock, and you finish it whenever. Double rewards."><input type="checkbox" id="liveq"> 🎮 Live (you both make the calls · double rewards)</label>` : ''}<div class="s">${isFull(me) ? 'Anyone can challenge it. You host (home field), and the game is played the moment they accept.' : 'Fill every spot in your lineup first.'}</div>`}</div>
     ${others.length ? others.map(q => `<div class="row" data-tip="${tipOf(q)}"><div><div class="t">${sideName(q)}</div><div class="s">${q.competitive ? `${COMP_BADGE} · ` : ''}${q.balanced ? `${BAL_BADGE} · ` : ''}${q.live ? `${LIVE_BADGE} · ` : ''}<a href="profiles.html?id=${encodeURIComponent(q.pid)}" data-vmuser="${esc(q.pid)}" style="color:inherit">${esc(q.name)}</a> · OVR ${q.ovr} · queued ${ago(q.at)}</div></div>
-      <div class="acts">${me && !canPlay(q) && q.competitive ? '<span class="muted" style="font-size:12px">Needs a competitive lineup</span>' : ''}${me && canPlay(q) ? `<span class="odd" data-tip="<b>Your chances</b>From both lineups' ratings, on the road.">${Math.round(100 * odds(q))}%</span><button class="btn go sm" data-ch="${q.qid}" data-bal="${q.balanced ? 1 : ''}">${q.live ? '🎮 Play live' : '⚔ Challenge'}</button>` : ''}</div></div>`).join('')
+      <div class="acts"><button class="btn sm" data-scout="${q.qid}" title="See their players, plans and perks">👀</button>${me && !canPlay(q) && q.competitive ? '<span class="muted" style="font-size:12px">Needs a competitive lineup</span>' : ''}${me && canPlay(q) ? `<span class="odd" data-tip="<b>Your chances</b>From both lineups' ratings, on the road.">${Math.round(100 * odds(q))}%</span><button class="btn go sm" data-ch="${q.qid}" data-bal="${q.balanced ? 1 : ''}">${q.live ? '🎮 Play live' : '⚔ Challenge'}</button>` : ''}</div></div>`).join('')
       : '<p class="empty">No one else is queued right now.</p>'}<div class="err" id="qErr"></div>`;
+  $('queue').querySelectorAll('[data-scout]').forEach(b => (b.onclick = () => { const q = S.queue.find(x => x.qid === b.dataset.scout); if (q) scout(`${q.team} (${q.name})`, q.cards); }));
   if ($('enqueue')) $('enqueue').onclick = async () => {
     const balanced = $('balanced').checked, competitive = !!$('competitive')?.checked, live = !!$('liveq')?.checked; // ⚖️ no game plans: skip the plan screen
     const tactics = balanced ? null : await pickPlan('Game plan for your queued team', '📣 Queue up'); if (!balanced && !tactics) return;
@@ -786,7 +797,8 @@ const callInfo = (L, c) => {
   const m = L.moment, off = m.side === 'off', mine = L.cards[L.me], theirs = L.cards[SIDE2(L.me)], K = UT.CALLS[c], offHome = off === (L.me === 'home'), opp = m.opp.filter(x => UT.CALLS[x]);
   const odds = x => (off ? UT.callOdds(m.kind, c, x, mine, theirs, offHome) : 1 - UT.callOdds(m.kind, x, c, theirs, mine, offHome)), v = x => (off ? UT.LVS[c][x] : -UT.LVS[x][c]);
   const ic = l => l.map(x => UT.CALLS[x].icon).join('') || '–', f = UT.callFit(mine, c);
-  const pk = UT.livePerks({ kind: m.kind, o: off ? c : opp[0], d: off ? opp[0] : c, offHome }, off ? mine : theirs, off ? theirs : mine).list.filter(x => x.off === off);
+  const pkOf = x => UT.livePerks({ kind: m.kind, o: off ? c : x, d: off ? x : c, offHome }, off ? mine : theirs, off ? theirs : mine).list.filter(p => p.off === off);
+  const pk = [...new Map((m.read?.call ? [m.read.call] : opp).flatMap(pkOf).map(p => [p.name + p.who, p])).values()];
   return { icon: K.icon, name: K.name, p: opp.reduce((s, x) => s + odds(x), 0) / opp.length, r: m.read?.call ? odds(m.read.call) : null, lo: Math.min(...opp.map(odds)), hi: Math.max(...opp.map(odds)), perks: pk,
     sub: `Beats ${ic(opp.filter(x => v(x) >= 1))} · loses to ${ic(opp.filter(x => v(x) <= -1))} · grade ${Math.round(f.g)}, style ${f.st >= 0 ? '+' : '−'}${Math.abs(Math.round(f.st))}` };
 };
@@ -801,10 +813,12 @@ function showLive(L, res = null) {
     <div class="scoreboard">${tm('away', 'away')}<div class="clk" id="clk">Kickoff</div>${tm('home', 'home')}</div>
     ${resHtml(res)}
     <div id="moment"></div>
-    <div style="text-align:center;margin-top:10px"><button class="btn sm" id="simRest" title="Your calls are picked at random for the rest of the game">${pvp ? '🏳️ Auto-pick the rest of my calls' : '⏭ Sim the rest'}</button> ${pvp ? '' : '<button class="btn sm" id="closeGame">✕ Close (resume from 🤖 Bots)</button>'}</div>
+    <div style="text-align:center;margin-top:10px"><button class="btn sm" id="simRest" title="Your calls are picked at random for the rest of the game">${pvp ? '🏳️ Auto-pick the rest of my calls' : '⏭ Sim the rest'}</button> <button class="btn sm" id="scoutB">👀 Their team</button> ${pvp && L.clock ? '<button class="btn sm" id="pauseB" title="The clock goes off for both of you: the game is saved, and you each call whenever you are back">⏸ Pause and save</button>' : `<button class="btn sm" id="closeGame">✕ Close (${pvp ? 'saved: come back any time' : 'resume from 🤖 Bots'})</button>`}</div>
     <div class="err" id="liveErr"></div>
     <div class="summary"><h3>Scoring plays</h3><div id="plays"></div></div>`;
-  if ($('closeGame')) $('closeGame').onclick = () => { HOLD = null; el.hidden = true; drawAll(); };
+  $('scoutB').onclick = () => scout(L[SIDE2(L.me)].team, L.cards[SIDE2(L.me)]);
+  if ($('pauseB')) $('pauseB').onclick = async () => { PVP_OPEN = L.id; await act('pvp', { id: L.id, act: 'pause' }, $('liveErr'), true); PVP_KEY = ''; pvpTick(); };
+  if ($('closeGame')) $('closeGame').onclick = () => { HOLD = null; PVP_OPEN = null; PVP_KEY = ''; el.hidden = true; load(); };
   $('simRest').onclick = () => { if (!pvp || confirm('Let the rest of your calls be picked at random?')) call(pvp ? { act: 'auto' } : { sim: true }); };
   const setScore = (h, a, when) => { $('s-home').textContent = h; $('s-away').textContent = a; if (when) $('clk').textContent = when; };
   const plays = L.plays, old = Math.min(LIVE_SHOWN, plays.length);
@@ -824,7 +838,7 @@ function showLive(L, res = null) {
   if (!pvp || m.i === 0) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   async function call(body) {
     el.querySelectorAll('.callb, #simRest').forEach(b => (b.disabled = true));
-    if (pvp) { const r = await act('pvp', body.call ? { act: 'call', call: body.call, i: m.i } : body, $('liveErr'), true); if (r) S.me.pvp = r.me.pvp; return pvpTick(); }
+    if (pvp) { const r = await act('pvp', { id: L.id, ...(body.call ? { act: 'call', call: body.call, i: m.i } : body) }, $('liveErr'), true); if (!r) el.querySelectorAll('.callb, #simRest').forEach(b => (b.disabled = false)); return pvpTick(); }
     const r = await act('live', { ...body, i: m.i }, $('liveErr'), true);
     if (!r) { el.querySelectorAll('.callb, #simRest').forEach(b => (b.disabled = false)); return; }
     if (r.live) return showLive(r.live, r.result);
@@ -838,53 +852,66 @@ function showLive(L, res = null) {
     const open = !pvp || L.yourTurn, oppN = pvp ? esc(L.opp.name) : 'The bot';
     const order = pvp ? (L.first ? `You call first: ${oppN} gets a read of it.` : `${oppN} calls first, so you get a read.`) : "The bot's call is in, and hidden.";
     $('moment').innerHTML = `<div class="moment"><div class="mh"><span class="mq">Q${m.q} ${clock(m.t)}</span><b>${m.side === 'off' ? '🏈' : '🛡️'} ${esc(m.name)}</b><span>${esc(m.text)}</span></div>
-      <div class="ms">${sit}. ${m.side === 'off' ? 'Your ball.' : 'Their ball.'} ${order}${pvp ? ` <b class="tleft" id="tleft"></b>` : ''}</div>
+      <div class="ms">${sit}. ${m.side === 'off' ? 'Your ball.' : 'Their ball.'} ${order}${pvp ? (L.clock ? ` <b class="tleft" id="tleft"></b>` : ' <b>⏸ Saved, no clock.</b>') : ''}</div>
       ${m.read ? `<div class="mread">🔎 Pre-snap read: <b>${m.read.call ? UT.CALLS[m.read.call].icon + ' ' : ''}${esc(m.read.look)}</b> <span class="muted">· ${esc(m.read.by)} reads it right about ${m.read.odds}% of the time</span></div>` : ''}
-      ${pvp && L.picked ? `<div class="waiting">✓ Your call is in: ${UT.CALLS[L.picked] ? `${UT.CALLS[L.picked].icon} ${esc(UT.CALLS[L.picked].name)}` : esc(L.picked)}<div class="s">Waiting for ${oppN}…</div></div>` : !open ? `<div class="waiting">⏳ Waiting for ${oppN} to call it…</div>` : ''}
-      ${open ? `<div class="calls">${m.calls.map(c => { const x = callInfo(L, c); return `<button class="callb" data-call="${c}"><b>${x.icon} ${esc(x.name)}</b>${x.p != null ? `<div class="p">${L.first && x.hi != null ? `${Math.round(100 * x.lo)}–${Math.round(100 * x.hi)}` : Math.round(100 * (x.r ?? x.p))}%</div><span>${c === 'kick' ? 'to make it' : L.first ? `${m.side === 'off' ? 'to work' : 'to stop them'}, depending on their answer` : `${m.side === 'off' ? 'to work' : 'to stop them'}${x.r != null ? ` if the read is right (${Math.round(100 * x.p)}% on average)` : ', whatever they call'}`}</span>` : ''}<span>${esc(x.sub)}</span>${(x.perks || []).map(p => `<span class="pc">${p.icon} ${esc(p.name)} (${esc(p.who)})</span>`).join('')}</button>`; }).join('')}</div>
-      <p class="muted" style="font-size:12px;margin:8px 0 0">${L.first ? 'You call first and they answer with a read of it, so you see the range: their best answer to their worst. ' : ''}The % is the chance your call ${m.side === 'off' ? 'works (a good gain or a big play)' : 'stops theirs'}, from the matchup, both teams\' cards and perks. It isn\'t the chance of a touchdown: a play that works can end in a TD, a field goal or just a first down, and one that fails can still leave a field goal, or blow up.<br>They can call: ${m.opp.map(x => (UT.CALLS[x] ? `${UT.CALLS[x].icon} ${esc(UT.CALLS[x].name)}` : x === 'kick' ? '🥅 Kick' : '🦵 Punt')).join(' · ')}</p>` : ''}</div>`;
+      ${pvp && L.picked ? `<div class="waiting">✓ Your call is in: ${UT.CALLS[L.picked] ? `${UT.CALLS[L.picked].icon} ${esc(UT.CALLS[L.picked].name)}` : esc(L.picked)}<div class="s">Waiting for ${oppN}…</div></div>` : !open ? `<div class="waiting">⏳ Waiting for ${oppN} to call it…${L.clock ? '' : '<div class="s">No clock on this one: close it and come back any time. After 3 days without a call, it is picked at random.</div>'}</div>` : ''}
+      ${open ? `<div class="calls">${m.calls.map(c => { const x = callInfo(L, c); return `<button class="callb" data-call="${c}"><b>${x.icon} ${esc(x.name)}</b>${x.p != null ? `<div class="p">${L.first && x.hi != null ? `${Math.round(100 * x.lo)}–${Math.round(100 * x.hi)}` : Math.round(100 * (x.r ?? x.p))}%</div><span>${c === 'kick' ? 'to make it' : L.first ? `${m.side === 'off' ? 'to work' : 'to stop them'}, depending on their answer` : `${m.side === 'off' ? 'to work' : 'to stop them'}${x.r != null ? ` against the read (${Math.round(100 * x.p)}% against a random call)` : ', whatever they call'}`}</span>` : ''}<span>${esc(x.sub)}</span>${(x.perks || []).map(p => `<span class="pc">${p.icon} ${esc(p.name)} (${esc(p.who)})</span>`).join('')}</button>`; }).join('')}</div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">${m.read?.call ? 'It\'s worked out against the read, which can be wrong: their real call is hidden until both are in. ' : ''}${L.first ? 'You call first and they answer with a read of it, so you see the range: their best answer to their worst. ' : ''}The % is the chance your call ${m.side === 'off' ? 'works (a good gain or a big play)' : 'stops theirs'}, from the matchup, both teams\' cards and perks. It isn\'t the chance of a touchdown: a play that works can end in a TD, a field goal or just a first down, and one that fails can still leave a field goal, or blow up.<br>They can call: ${m.opp.map(x => (UT.CALLS[x] ? `${UT.CALLS[x].icon} ${esc(UT.CALLS[x].name)}` : x === 'kick' ? '🥅 Kick' : '🦵 Punt')).join(' · ')}</p>` : ''}</div>`;
     $('moment').querySelectorAll('[data-call]').forEach(b => (b.onclick = () => { b.classList.add('sel'); call({ call: b.dataset.call }); }));
   }
 }
 const resHtml = r => (r ? `<div class="mres ${r.good ? 'good' : r.good === false ? 'bad' : ''}"><div class="t">${esc(r.text)}</div>${r.vs ? `<div class="s">${esc(r.vs)} · your call had a ${r.odds}% chance${r.perks?.length ? ` · ✨ ${r.perks.map(p => `${p.icon} ${esc(p.who)}`).join(', ')}` : ''}</div>` : ''}</div>` : '');
 
 // ---------- 🎮 live games against players: checked every couple of seconds while one is on ----------
-let PVP_KEY = '', PVP_LEFT = 0, PVP_DONE = new Set();
+let PVP_KEY = '', PVP_LEFT = 0, PVP_OPEN = null, PVP_DONE = new Set(); // PVP_OPEN: the saved game on screen
 async function pvpTick() {
   const me = VM.profile(); if (!me || !S.me) return;
-  const r = await fetch(`${API}/pvp/${me}`).then(r => r.json()).catch(() => null); if (!r?.ok) return;
-  const was = S.me.pvp; S.me.pvp = r.pvp; drawPvp(was);
+  const r = await fetch(`${API}/pvp/${me}${PVP_OPEN ? `?id=${PVP_OPEN}` : ''}`).then(r => r.json()).catch(() => null); if (!r?.ok) return;
+  const was = S.me.pvp; S.me.pvpGames = r.games;
+  // the game on screen just lost its clock: it's a saved one now
+  if (!PVP_OPEN && !r.pvp && was && HOLD === 'live' && r.games.some(g => g.id === was.id)) { PVP_OPEN = was.id; return pvpTick(); }
+  S.me.pvp = r.pvp; drawPvp(was);
 }
 function drawPvp(was) {
-  const P = S.me?.pvp, bar = $('pvpbar'), key = P ? [P.id, P.status, P.moment?.i, P.yourTurn, P.picked].join('|') : '';
+  const P = S.me?.pvp, bar = $('pvpbar'), key = P ? [P.id, P.status, P.moment?.i, P.yourTurn, P.picked, P.clock, P.toss?.winner].join('|') : '';
   if (P) PVP_LEFT = Date.now() + P.left;
-  if (!P) { bar.innerHTML = ''; if (was?.status === 'wait') { bar.innerHTML = `<div class="banner"><span>🎮 The live game with <b>${esc(was.opp.name)}</b> didn't start: ${was.me === 'home' ? "it timed out or they left" : "they weren't there"}.</span></div>`; setTimeout(() => { if (!S.me?.pvp) bar.innerHTML = ''; }, 8000); } if (was && HOLD === 'live' && LIVE_ID === was.id) { HOLD = null; $('game').hidden = true; load(); } PVP_KEY = ''; return; }
+  if (!P) {
+    bar.innerHTML = '';
+    if (was && ['wait'].includes(was.status)) { bar.innerHTML = `<div class="banner"><span>🎮 The live game with <b>${esc(was.opp.name)}</b> didn't start: ${was.me === 'home' ? 'it timed out or they left' : "they weren't there"}.</span></div>`; setTimeout(() => { if (!S.me?.pvp) bar.innerHTML = ''; }, 8000); }
+    if (was && HOLD === 'live' && LIVE_ID === was.id) { HOLD = null; PVP_OPEN = null; $('game').hidden = true; load(); }
+    PVP_KEY = ''; return;
+  }
   if (key === PVP_KEY && (P.status !== 'play' || HOLD === 'live')) return;
   const prev = PVP_KEY; PVP_KEY = key; bar.innerHTML = '';
-  if (P.status === 'wait') {
-    bar.innerHTML = P.me === 'home' ? `<div class="banner"><span>🎮 <b>${esc(P.opp.name)}</b> (OVR ${P.opp.ovr}) is here for your live game! <span class="tleft" id="tleft"></span></span><span><button class="btn go sm" id="pvpGo">▶ I'm ready</button> <button class="btn sm" id="pvpNo">✕ Not now</button></span></div>`
-      : `<div class="banner"><span>🎮 Waiting for <b>${esc(P.opp.name)}</b> to get ready… <span class="tleft" id="tleft"></span></span><button class="btn sm" id="pvpNo">✕ Cancel</button></div>`;
-    const go = a => async () => { await act('pvp', { act: a }, null, true); pvpTick(); };
-    if ($('pvpGo')) $('pvpGo').onclick = go('ready'); $('pvpNo').onclick = go('decline');
-    if (P.me === 'home' && document.hidden) document.title = '🎮 Live game! · Virtual Measurement';
+  const send = b => async () => { await act('pvp', { id: P.id, ...b }, null, true); pvpTick(); }, eye = '<button class="btn sm" id="pvpEye">👀 Their team</button>', on = (id, f) => { if ($(id)) $(id).onclick = f; };
+  const clk = '<b class="tleft" id="tleft"></b>';
+  if (P.status === 'wait') bar.innerHTML = P.me === 'home' ? `<div class="banner"><span>🎮 <b>${esc(P.opp.name)}</b> (OVR ${P.opp.ovr}) is here for your live game! ${clk}</span><span>${eye} <button class="btn go sm" id="pvpGo">▶ I'm ready</button> <button class="btn sm" id="pvpNo">✕ Not now</button></span></div>`
+      : `<div class="banner"><span>🎮 Waiting for <b>${esc(P.opp.name)}</b> to get ready… ${clk}</span><span>${eye} <button class="btn sm" id="pvpNo">✕ Cancel</button></span></div>`;
+  if (P.status === 'toss') bar.innerHTML = `<div class="panel tossbox"><div class="coin">🪙</div><div class="t">Coin toss</div>${P.me === 'away' ? `<div class="s">Call it. ${clk}</div><button class="btn go" id="tH">Heads</button> <button class="btn go" id="tT">Tails</button>` : `<div class="s">${esc(P.opp.name)} is calling it… ${clk}</div>`} ${eye}</div>`;
+  if (P.status === 'choose') { const won = P.toss.winner === P.me, who = P.me === 'away' ? 'You' : esc(P.opp.name);
+    bar.innerHTML = `<div class="panel tossbox"><div class="coin">🪙</div><div class="t">It's ${P.toss.result}! ${won ? 'You win the toss.' : `${esc(P.opp.name)} wins the toss.`}</div><div class="s">${who} called ${P.toss.call}. ${clk}</div>${won ? '<button class="btn go" id="cB">🏈 Take the ball first</button> <button class="btn go" id="cL">⏳ Take the last drive</button>' : `<div class="s">${esc(P.opp.name)} is choosing: the ball first, or the last drive.</div>`} ${eye}</div>`; }
+  if (['wait', 'toss', 'choose'].includes(P.status)) {
+    on('pvpGo', send({ act: 'ready' })); on('pvpNo', send({ act: 'decline' })); on('tH', send({ act: 'toss', call: 'heads' })); on('tT', send({ act: 'toss', call: 'tails' })); on('cB', send({ act: 'choose', pick: 'ball' })); on('cL', send({ act: 'choose', pick: 'last' }));
+    on('pvpEye', () => scout(P.opp.team, P.cards[SIDE2(P.me)]));
+    if (document.hidden) document.title = '🎮 Live game! · Virtual Measurement';
     return;
   }
   document.title = 'Ultimate Team · Virtual Measurement';
   if (P.status === 'done') {
     if (PVP_DONE.has(P.id)) return; PVP_DONE.add(P.id);
     fetch(`${API}/game/${P.gid}`).then(r => r.json()).then(async r => {
-      if (!r.ok) return; HOLD = null; r.game.xp = P.xp;
+      if (!r.ok) return; HOLD = null; PVP_OPEN = null; r.game.xp = P.xp;
       const k = P.me; r.game.moments = (r.game.moments || []).map(d => ({ ...d, odds: d.odds == null ? null : d.ball === k ? d.odds : 100 - d.odds, ...(d.reader !== k ? { read: undefined } : {}) }));
       showGame(r.game, false); $('after').insertAdjacentHTML('afterbegin', resHtml(P.result));
-      await act('pvp', { act: 'leave' }, null, true); load();
+      await act('pvp', { id: P.id, act: 'leave' }, null, true); load();
     });
     return;
   }
   // the result of the last play, once, when the next one comes up
-  const at = LIVE_ID === P.id && prev ? +prev.split('|')[2] : P.moment.i, res = P.moment.i > at ? P.done[P.done.length - 1] : null;
+  const was3 = prev.split('|'), at = LIVE_ID === P.id && was3[1] === 'play' ? +was3[2] : P.moment.i, res = P.moment.i > at ? P.done[P.done.length - 1] : null;
   showLive(P, res);
 }
-setInterval(() => { const P = S.me?.pvp, mineLive = P || S.queue.some(q => q.pid === VM.profile() && q.live); if (mineLive) pvpTick(); }, 2500);
+setInterval(() => { const P = S.me?.pvp, mineLive = P || PVP_OPEN || S.queue.some(q => q.pid === VM.profile() && q.live); if (mineLive) pvpTick(); }, 2500);
 setInterval(() => { const t = $('tleft'); if (t && S.me?.pvp) { const s = Math.max(0, Math.ceil((PVP_LEFT - Date.now()) / 1000)); t.textContent = `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; } }, 250);
 
 // ---------- 📅 season ----------

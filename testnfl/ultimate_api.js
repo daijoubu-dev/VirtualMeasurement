@@ -145,13 +145,13 @@ function state(p, mode = 'main') {
     return { mode, unit: 'coins', team: sea.team, cards: sea.cards, lineup: sea.lineup, comp: isComp(sea) ? sea.lineup : {}, compErr: isComp(sea) ? UT.compCheck(cardsOf(sea)) : null, compOnly: isComp(sea), starter: sea.starter, staff: true, collected: {},
       seasonReady: sea.seasonDay !== today(), seasons: sea.seasons.slice(0, 10), schedule: plan.schedule,
       dailyReady: sea.daily !== today(), daily: UT.SEASON.daily, rec: sea.rec, unseen: sea.unseen, balance: sea.coins, points: p.balance, packs: ['season'],
-      bot: { rec: sea.bot.rec, ptsToday: sea.bot.day === today() ? sea.bot.pts : 0, winsToday: sea.bot.day === today() ? sea.bot.wins || 0 : 0, lossesToday: sea.bot.day === today() ? sea.bot.losses || 0 : 0, cap: plan.botCap, levels: plan.mods.bots || null }, live: sea.live ? livePublic(sea.live) : null, pvp: pvpOf(p.id), livePvp: plan.livePvp, xpRules: plan.xp, tactics: UT.planOf(p.prefs?.tactics), balanced: !!p.prefs?.balanced,
+      bot: { rec: sea.bot.rec, ptsToday: sea.bot.day === today() ? sea.bot.pts : 0, winsToday: sea.bot.day === today() ? sea.bot.wins || 0 : 0, lossesToday: sea.bot.day === today() ? sea.bot.losses || 0 : 0, cap: plan.botCap, levels: plan.mods.bots || null }, live: sea.live ? livePublic(sea.live) : null, pvp: pvpOf(p.id), pvpGames: pvpGames(p.id), livePvp: plan.livePvp, xpRules: plan.xp, tactics: UT.planOf(p.prefs?.tactics), balanced: !!p.prefs?.balanced,
       season: { n, plan, starts: sp.starts, ends: sp.ends, xp: sea.xp, got: sea.got, doubleLeft: Math.max(0, UT.SEASON.doubleXp - (sea.xpDay.day === today() ? sea.xpDay.games : 0)),
         cards: sCards(n), board: seasonBoard(n), last: last ? { n: last.n, name: UT.seasonName(last.n), champion: last.standings.find(r => r.pid === last.champion) || null, top: last.standings.slice(0, 5) } : null } };
   }
   const ut = utOf(p);
   return { mode, unit: 'points', team: ut.team, cards: ut.cards, lineup: ut.lineup, starter: ut.starter, dailyReady: ut.daily !== today(), daily: UT.DAILY, rec: ut.rec, unseen: ut.unseen, balance: p.balance,
-    packs: ['standard', 'premium', 'legend'], bot: { rec: ut.bot.rec, ptsToday: ut.bot.day === today() ? ut.bot.pts : 0 }, live: ut.live ? livePublic(ut.live) : null, pvp: pvpOf(p.id), livePvp: true, seasonReady: ut.seasonDay !== today(), seasons: ut.seasons.slice(0, 10), titles: ut.titles,
+    packs: ['standard', 'premium', 'legend'], bot: { rec: ut.bot.rec, ptsToday: ut.bot.day === today() ? ut.bot.pts : 0 }, live: ut.live ? livePublic(ut.live) : null, pvp: pvpOf(p.id), pvpGames: pvpGames(p.id), livePvp: true, seasonReady: ut.seasonDay !== today(), seasons: ut.seasons.slice(0, 10), titles: ut.titles,
     staff: ut.staff, collected: ut.collected, tactics: UT.planOf(p.prefs?.tactics), balanced: !!p.prefs?.balanced, competitive: !!p.prefs?.competitive,
     comp: ut.comp, compErr: UT.compCheck(cardsOf(ut, 'comp')),
     rookie: { earned: profiles.earnedOf(p), until: profiles.ROOKIE_UNTIL, bundle: !ut.rookie && profiles.earnedOf(p) < profiles.ROOKIE_UNTIL } };
@@ -470,7 +470,7 @@ const ACTIONS = {
     if (e.live) { // 🎮 the host has to say they're there first
       if (pvpBusy(p.id)) throw new Error("You're already in a live game.");
       if (pvpBusy(e.pid)) throw new Error("They're in a live game right now. Try again when it's over.");
-      const G = { id: uid() + uid(), at: new Date().toISOString(), seasonal: seasonal ? e.seasonal : 0, balanced: !!e.balanced, competitive: !!e.competitive, status: 'wait', by: Date.now() + PVP_READY, home, away, seed, moments: UT.liveMoments(seed, true), i: 0, picks: {}, misses: { home: 0, away: 0 }, done: [], extras: [] };
+      const G = { id: uid() + uid(), at: new Date().toISOString(), seasonal: seasonal ? e.seasonal : 0, balanced: !!e.balanced, competitive: !!e.competitive, status: 'wait', clock: true, by: Date.now() + PVP_READY, home, away, seed, moments: UT.liveMoments(seed, true), i: 0, picks: {}, misses: { home: 0, away: 0 }, done: [], extras: [] };
       savePvp(g => { g[G.id] = G; });
       writeJson(QUEUE, q.filter(x => x !== e));
       out.pvp = pvpOf(p.id);
@@ -481,24 +481,30 @@ const ACTIONS = {
     writeJson(QUEUE, q.filter(x => x !== e));
     out.game = game;
   },
-  // 🎮 a live game against a player ({ act: 'ready' | 'decline' | 'call' | 'auto' | 'leave', call?, i? }): the host says they're
-  // ready (or not), then both make their calls. auto: the rest of your calls are picked for you. leave: done looking at the result.
+  // 🎮 a live game against a player ({ id?, act }): 'ready' / 'decline' (the host, or the challenger backing out), 'toss' { call:
+  // heads | tails } (the challenger), 'choose' { pick: ball | last } (who won it), 'call' { call, i }, 'pause' (no clock from here:
+  // come back any time), 'auto' (the rest of your calls are picked for you), 'leave' (done looking at the result)
   pvp(p, b, out) {
-    const all = readJson(PVP, {}), G = Object.values(all).find(g => inGame(g, p.id)); if (!G) throw new Error('That live game is over.');
-    const me = G.home.pid === p.id ? 'home' : 'away';
-    if (b.act === 'decline') { if (G.status !== 'wait') throw new Error('The game has started.'); delete all[G.id]; writeJson(PVP, all); if (me === 'away') requeue(G); return; }
-    if (b.act === 'ready') { if (me !== 'home' || G.status !== 'wait') throw new Error('The game has started.'); G.status = 'play'; G.by = Date.now() + PVP_TURN; writeJson(PVP, all); return; }
-    if (b.act === 'leave') { if (G.status !== 'done') throw new Error("The game isn't over."); (G.left ||= []).push(p.id); if (G.left.length > 1) delete all[G.id]; writeJson(PVP, all); return; }
-    if (G.status !== 'play') throw new Error(G.status === 'wait' ? 'Waiting for the host.' : 'That game is over.');
-    if (b.act === 'auto') { G.misses[me] = 99; runPvp(G, p, out); }
+    const all = readJson(PVP, {}), G = b.id ? (all[b.id] && inGame(all[b.id], p.id) ? all[b.id] : null) : primaryGame(all, p.id); if (!G) throw new Error('That live game is over.');
+    const me = G.home.pid === p.id ? 'home' : 'away', is = s => { if (G.status !== s) throw new Error({ wait: 'Waiting for the host.', toss: 'The coin toss is first.', choose: 'The coin toss is first.', play: 'The game has started.', done: 'That game is over.' }[G.status]); };
+    if (b.act === 'decline') { is('wait'); delete all[G.id]; writeJson(PVP, all); if (me === 'away') requeue(G); return; }
+    else if (b.act === 'ready') { is('wait'); if (me !== 'home') throw new Error('Waiting for the host.'); G.status = 'toss'; G.by = Date.now() + PVP_TOSS; }
+    else if (b.act === 'toss') { is('toss'); if (me !== 'away') throw new Error('The challenger calls it.'); flip(G, b.call === 'tails' ? 'tails' : 'heads'); }
+    else if (b.act === 'choose') { is('choose'); if (G.toss.winner !== me) throw new Error('They won the toss.'); kickoff(G, b.pick === 'last' ? 'last' : 'ball'); }
+    else if (b.act === 'leave') { is('done'); (G.left ||= []).push(p.id); if (G.left.length > 1) delete all[G.id]; }
     else {
-      if (+b.i !== G.i) throw new Error('That play is over.');
-      const m = G.moments[G.i], off = m.off === me, side2 = m.first !== me;
-      if (G.picks[me]) throw new Error("You've made your call.");
-      if (side2 && !G.picks[m.first]) throw new Error('The other team calls first on this one.');
-      if (!UT.callsFor(m, off).includes(b.call)) throw new Error("That call isn't one of the options.");
-      G.picks[me] = b.call; G.misses[me] = 0; G.by = Date.now() + PVP_TURN;
-      runPvp(G, p, out);
+      is('play');
+      if (b.act === 'pause') { G.clock = false; G.by = slowBy(G); }
+      else if (b.act === 'auto') { G.misses[me] = 99; runPvp(G, p, out); }
+      else {
+        if (+b.i !== G.i) throw new Error('That play is over.');
+        const m = G.moments[G.i], off = m.off === me;
+        if (G.picks[me]) throw new Error("You've made your call.");
+        if (m.first !== me && !G.picks[m.first]) throw new Error('The other team calls first on this one.');
+        if (!UT.callsFor(m, off).includes(b.call)) throw new Error("That call isn't one of the options.");
+        G.picks[me] = b.call; G.misses[me] = 0; G.by = nextBy(G);
+        runPvp(G, p, out);
+      }
     }
     writeJson(PVP, all);
   },
@@ -708,51 +714,80 @@ function momentView(L, k) {
 const livePublic = L => ({ ...momentView(L, 'home'), level: L.level, at: L.at, sb: !!L.sb });
 
 // ---------- 🎮 live games against players (livegames.json) ----------
-// wait: the challenger is in, the host has PVP_READY to say they're there. play: each call has PVP_TURN; a call that doesn't
-// come is picked at random, and after 3 in a row that player's calls come right away. The game always finishes.
-const PVP_READY = 3 * 60e3, PVP_TURN = 75e3;
+// wait: the challenger is in, the host has PVP_READY to say they're there. toss / choose: the challenger calls the coin, the
+// winner takes the ball first or the last drive. play: each call has PVP_TURN while the clock is on. When someone pauses, or
+// a call doesn't come, the clock goes off for good: the game is saved and each player calls whenever they're back (they can be
+// in other games meanwhile). A saved game where a call doesn't come for PVP_SLOW gets it picked at random, so it always finishes.
+const PVP_READY = 3 * 60e3, PVP_TOSS = 60e3, PVP_TURN = 75e3, PVP_SLOW = 3 * 864e5;
 const inGame = (g, pid) => (g.home.pid === pid || g.away.pid === pid) && !(g.left || []).includes(pid);
-const pvpBusy = pid => Object.values(readJson(PVP, {})).some(g => g.status !== 'done' && inGame(g, pid));
+const slow = g => g.status === 'play' && !g.clock;
+const pvpBusy = pid => Object.values(readJson(PVP, {})).some(g => g.status !== 'done' && !slow(g) && inGame(g, pid));
 function savePvp(fn) { const all = readJson(PVP, {}); fn(all); writeJson(PVP, all); }
+// the game to show a player right away: one starting or on the clock, or a result they haven't seen
+const primaryGame = (all, pid) => { const l = Object.values(all).filter(g => inGame(g, pid) && !slow(g)); return l.find(g => g.status !== 'done') || l[0] || null; };
+// a saved game's next deadline (a seasonal one has to finish before its season does)
+const slowBy = G => Math.min(Date.now() + PVP_SLOW, G.seasonal ? Math.max(Date.now(), span(G.seasonal).ends - 30 * 60e3) : Infinity);
+const nextBy = G => (G.clock ? Date.now() + PVP_TURN : slowBy(G));
 // the challenger backed out: the host's team goes back on the queue
 function requeue(G) { const { tactics, ...h } = G.home; writeJson(QUEUE, [...readJson(QUEUE, []), { qid: uid(), ...h, tactics }]); }
-// play every moment whose calls are in (or overdue)
+// 🪙 the toss, and the choice: the ball first, or the last drive (it alternates, so it's the same thing as the ball second)
+function flip(G, call) { const result = Math.random() < 0.5 ? 'heads' : 'tails'; G.toss = { call, result, winner: call === result ? 'away' : 'home' }; G.status = 'choose'; G.by = Date.now() + PVP_TOSS; }
+function kickoff(G, pick) {
+  const opener = pick === 'ball' ? G.toss.winner : other(G.toss.winner);
+  G.toss.pick = pick;
+  if (G.moments[0].off !== opener) for (const m of G.moments) { m.off = other(m.off); m.first = other(m.first); }
+  G.status = 'play'; G.by = nextBy(G);
+}
+// play every moment whose calls are in
 function runPvp(G, p, out) {
   while (G.status === 'play') {
     const m = G.moments[G.i], second = other(m.first), turn = !G.picks[m.first] ? m.first : !G.picks[second] ? second : null;
     // the first call is in: the other side gets its read
     if (G.picks[m.first] && !m.read) m.read = UT.liveRead(G.picks[m.first], m.first === m.off ? m.oc : m.dc, second === m.off, G[second].cards);
     if (turn) {
-      if (G.misses[turn] < 3 && Date.now() < G.by) return;
-      const menu = m.off === turn ? m.oc : m.dc; G.picks[turn] = menu[Math.floor(Math.random() * menu.length)]; G.misses[turn]++; G.by = Date.now() + PVP_TURN;
+      if (G.misses[turn] < 99) {
+        if (Date.now() < G.by) return;
+        if (G.clock) { G.clock = false; G.by = slowBy(G); continue; } // nobody called it in time: the game is saved, with no clock
+      }
+      const menu = m.off === turn ? m.oc : m.dc; G.picks[turn] = menu[Math.floor(Math.random() * menu.length)]; G.misses[turn] = 99; G.by = nextBy(G);
     }
     if (!G.picks.home || !G.picks.away) continue;
     playMoment(G, G.picks[m.off], G.picks[other(m.off)]);
-    G.picks = {}; G.by = Date.now() + PVP_TURN;
+    G.picks = {}; G.by = nextBy(G);
     if (G.i < G.moments.length) continue;
     const sim = UT.simGame(G.home, G.away, G.seed, { live: { scale: UT.LIVE.scale, extras: G.extras, final: true } });
     const game = settlePvp({ gid: uid() + uid(), at: new Date().toISOString(), seed: G.seed, home: G.home, away: G.away, ...sim, live: true, moments: G.done, ...(G.balanced ? { balanced: true } : {}), ...(G.competitive ? { competitive: true } : {}), ...(G.seasonal ? { seasonal: G.seasonal } : {}) }, p, out);
     Object.assign(G, { status: 'done', gid: game.gid, ended: Date.now(), xp: game.xps });
   }
 }
-// games nobody is moving along: hosts who never showed up, overdue calls, results nobody came back for, seasons that ended
+// games nobody is moving along: hosts who never showed up, coins nobody called, overdue calls, results nobody came back for (a
+// week), and games of a season that ended
 function tickPvp() {
   const all = readJson(PVP, {}), now = Date.now(), cur = seasonNow(); let changed = false;
   for (const G of Object.values(all)) {
-    if ((G.seasonal && G.seasonal !== cur && G.status !== 'done') || (G.status === 'wait' && now > G.by) || (G.status === 'done' && now - G.ended > 864e5)) { delete all[G.id]; changed = true; }
-    else if (G.status === 'play' && now >= G.by) { runPvp(G, null, { unlocked: [] }); changed = true; }
+    if ((G.seasonal && G.seasonal !== cur && G.status !== 'done') || (G.status === 'wait' && now > G.by) || (G.status === 'done' && now - G.ended > 7 * 864e5)) { delete all[G.id]; changed = true; continue; }
+    if (now < G.by || G.status === 'done' || G.status === 'wait') continue;
+    changed = true;
+    if (G.status === 'toss') flip(G, 'heads');
+    else if (G.status === 'choose') kickoff(G, 'ball');
+    else runPvp(G, null, { unlocked: [] });
   }
   if (changed) writeJson(PVP, all);
 }
-// a player's live game as they see it: never the other team's call before both are in
-function pvpOf(pid) {
-  const G = Object.values(readJson(PVP, {})).find(g => inGame(g, pid)); if (!G) return null;
-  const k = G.home.pid === pid ? 'home' : 'away', base = { id: G.id, status: G.status, seasonal: G.seasonal, me: k, opp: { name: G[other(k)].name, team: G[other(k)].team, ovr: G[other(k)].ovr }, left: Math.max(0, G.by - Date.now()) };
-  if (G.status === 'wait') return base;
+// a player's live game as they see it (id: a saved one): never the other team's call before both are in
+function pvpOf(pid, id) {
+  const all = readJson(PVP, {}), G = id ? (all[id] && inGame(all[id], pid) ? all[id] : null) : primaryGame(all, pid); if (!G) return null;
+  const k = G.home.pid === pid ? 'home' : 'away', base = { id: G.id, status: G.status, seasonal: G.seasonal, clock: G.clock, toss: G.toss || null, me: k, opp: { name: G[other(k)].name, team: G[other(k)].team, ovr: G[other(k)].ovr }, cards: { home: G.home.cards, away: G.away.cards }, left: Math.max(0, G.by - Date.now()) };
+  if (['wait', 'toss', 'choose'].includes(G.status)) return base;
   if (G.status === 'done') return { ...base, gid: G.gid, xp: G.xp?.[k] || null, result: seenBy(G.done[G.done.length - 1], k) };
-  const m = G.moments[G.i], second = other(m.first), turn = !G.picks[m.first] ? m.first : second;
-  return { ...base, ...momentView(G, k), id: G.id, status: 'play', seasonal: G.seasonal, left: base.left, yourTurn: turn === k, first: m.first === k, picked: G.picks[k] || null, away3: G.misses[other(k)] >= 3 };
+  return { ...base, ...momentView(G, k), id: G.id, status: 'play', seasonal: G.seasonal, left: base.left, yourTurn: turnOf(G) === k, first: G.moments[G.i].first === k, picked: G.picks[k] || null, auto: G.misses[k] >= 99 };
 }
+const turnOf = G => { const m = G.moments[G.i]; return !G.picks[m.first] ? m.first : other(m.first); };
+// the saved games a player can come back to
+const pvpGames = pid => Object.values(readJson(PVP, {})).filter(g => slow(g) && inGame(g, pid)).map(G => {
+  const k = G.home.pid === pid ? 'home' : 'away', s = scoreAt(G, G.moments[G.i]);
+  return { id: G.id, opp: G[other(k)].name, seasonal: G.seasonal, yourTurn: turnOf(G) === k, us: k === 'home' ? s.h : s.a, them: k === 'home' ? s.a : s.h, i: G.i, n: G.moments.length, left: Math.max(0, G.by - Date.now()) };
+});
 // a game between players is over, simmed or live: records, points (or coins and XP), cards, 🏆 for both. me: the profile in hand
 // (saved by the caller); the other one (or both) is loaded and saved here. Live games pay double, like competitive ones.
 function settlePvp(game, me, out) {
@@ -803,7 +838,7 @@ const summaryOf = g => ({ gid: g.gid, at: g.at, hs: g.hs, as: g.as, ot: g.ot, wi
 //                                       queue {cancel?, tactics, balanced?, competitive?} · challenge {qid, tactics} · seen {gid} · bot {level, tactics}
 //                                       season {team} · teampack {id} · collect {id}        (tactics = { off, def, tempo }, see UT.TACTICS)
 //                                       bot {level, tactics, live: true} starts a 🎮 live game · live {call} | live {sim: true} plays it
-//                                       🎮 pvp {act: ready | decline | call {call, i} | auto | leave}: a live game against a player (queue {live: true} starts one)
+//                                       🎮 pvp {id?, act: ready | decline | toss {call} | choose {pick} | call {call, i} | pause | auto | leave}: a live game against a player (queue {live: true} starts one)
 //                                       🏪 list {uid, price} · unlist {id} · buy {id}    🤝 trade {to, uid, pts?} · tradeact {id, act, uids?, pts?}
 //                                       Every action takes mode: 'season' to act on this season's cards instead.
 function handle(req, url, body) {
@@ -811,7 +846,7 @@ function handle(req, url, body) {
   const [, , , a, b] = url.split('/'); // '', 'api', 'ut', a, b
   if (req.method === 'GET') {
     if (a === 'user') return { user: userCard(b) }; // the hover popup on a player's name
-    if (a === 'pvp') return { pvp: pvpOf(b) }; // a live game, checked every couple of seconds while it's on
+    if (a === 'pvp') return { pvp: pvpOf(b, new URL(req.url, 'http://x').searchParams.get('id')), games: pvpGames(b) }; // a live game, checked every couple of seconds while it's on
     if (a === 'art') return { logos: (pools(), LOGOS), colors: COLORS }; // the cards' team logos and colors (the profile pages)
     if (a === 'game') { const g = /^[a-z0-9]{1,32}$/.test(b) && readJson(path.join(GDIR, b + '.json'), null); if (!g) throw new Error('No such game.'); return { game: g }; }
     const q = new URL(req.url, 'http://x').searchParams, mode = q.get('mode') === 'season' ? 'season' : 'main', lite = q.has('lite'), cur = seasonNow();
@@ -820,7 +855,7 @@ function handle(req, url, body) {
     for (const x of P) { const w = (who[x.pid] ||= { pid: x.pid, name: x.name, n: 0, best: x.card }); w.n++; if (x.card.gr > w.best.gr) w.best = x.card; }
     // (a queued team's game plan is never sent: the challenger picks theirs blind)
     const out = { mode, seasonInfo: { n: cur, ...(cur ? { ...span(cur), name: UT.seasonPlan(cur).name, icon: UT.seasonPlan(cur).icon } : { starts: EPOCH }) },
-      queue: readJson(QUEUE, []).filter(inMode).map(({ cards, tactics, ...e }) => ({ ...e, lineup: UT.SLOTS.map(([s]) => cards[s] && [s, cards[s].n, cards[s].gr]).filter(Boolean) })),
+      queue: readJson(QUEUE, []).filter(inMode).map(({ tactics, ...e }) => ({ ...e, lineup: UT.SLOTS.map(([s]) => e.cards[s] && [s, e.cards[s].n, e.cards[s].gr]).filter(Boolean) })),
       games: readJson(GAMES, []).filter(inMode).slice(0, 60),
       // the collections, logos and team list only change with a data refresh: the page's 10-second check skips them (?lite)
       ...(lite ? {} : { collections: collections().map(({ star, ...c }) => c), logos: (pools(), LOGOS), colors: COLORS }),
