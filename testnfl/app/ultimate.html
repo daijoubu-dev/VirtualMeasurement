@@ -206,6 +206,7 @@
   .mres.good { border-color: #16a34a; background: color-mix(in srgb, #16a34a 12%, transparent); } .mres.bad { border-color: #dc2626; background: color-mix(in srgb, #dc2626 10%, transparent); }
   .callb .pc { font-size: 11.5px; color: var(--gold); font-weight: 700; } .callb.sel { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); opacity: 1 !important; }
   .waiting { text-align: center; padding: 16px; font-weight: 700; } .waiting .s { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 4px; } .tleft { font-variant-numeric: tabular-nums; }
+  .qm { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--border); background: var(--panel); color: var(--muted); font-size: 12px; font-weight: 800; cursor: help; vertical-align: middle; }
   .coin { font-size: 46px; animation: spin1 1s ease-out; display: inline-block; } @keyframes spin1 { from { transform: rotateY(1440deg) scale(.3); } }
   .tossbox { text-align: center; padding: 18px; } .tossbox .t { font-size: 18px; font-weight: 850; margin: 6px 0; } .tossbox .s { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
   .scout { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; text-align: left; } @media (max-width: 760px) { .scout { grid-template-columns: 1fr; } } .scout .cards { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
@@ -615,7 +616,7 @@ function drawPlay() {
       : mine ? `<button class="btn" id="unqueue">✕ Take my team off the queue</button><div class="s">${mine.competitive ? `${COMP_BADGE} ` : ''}${mine.balanced ? `${BAL_BADGE} ` : ''}${mine.live ? `${LIVE_BADGE} ` : ''}Your team is waiting for a challenger (queued ${ago(mine.at)}). ${mine.live ? 'Keep this page open: you have 3 minutes to get ready when someone comes.' : "You'll get a replay when someone plays it."}</div>`
       : `<button class="btn go" id="enqueue" ${isFull(me) || (!SEA() && !me.compErr) ? '' : 'disabled'}>📣 Queue up my team</button>
         ${SEA() ? '' : `<label class="balchk" data-tip="<b>⚔ Competitive game</b>Plays your competitive lineup (the 🃏 Lineup tab), against the challenger's. Double points for both teams. Your team is marked ⚔ on the queue."><input type="checkbox" id="competitive" ${me.competitive ? 'checked' : ''} ${me.compErr ? 'disabled' : ''}> ⚔ Competitive (double points)${me.compErr ? ` <span class="muted">· set up your competitive lineup first</span>` : ''}</label>`}
-        <label class="balchk" data-tip="<b>⚖️ Balanced game</b>No game plans for either side: you skip the plan screen, and so does whoever challenges you. Your team is marked ⚖️ on the queue."><input type="checkbox" id="balanced" ${me.balanced ? 'checked' : ''}> ⚖️ Balanced game (no game plans)</label>${me.livePvp ? `<label class="balchk" data-tip="<b>🎮 Live game</b>You both make the calls at 8 key moments, four with the ball each. You have to be here: when someone challenges, you get 3 minutes to say you're ready. Then a coin toss, and 75 seconds a call. If someone gets busy the game is saved, with no clock, and you finish it whenever. Double rewards."><input type="checkbox" id="liveq"> 🎮 Live (you both make the calls · double rewards)</label>` : ''}<div class="s">${isFull(me) ? 'Anyone can challenge it. You host (home field), and the game is played the moment they accept.' : 'Fill every spot in your lineup first.'}</div>`}</div>
+        <label class="balchk" data-tip="<b>⚖️ Balanced game</b>No game plans for either side: you skip the plan screen, and so does whoever challenges you. Your team is marked ⚖️ on the queue."><input type="checkbox" id="balanced" ${me.balanced ? 'checked' : ''}> ⚖️ Balanced game (no game plans)</label>${me.livePvp ? `<label class="balchk" data-tip="<b>🎮 Live game</b>You both make the calls at 8 key moments, four with the ball each. You have to be here: when someone challenges, you get 3 minutes to say you're ready. Then a coin toss, and 75 seconds a call. If someone gets busy the game is saved, with no clock, and you finish it whenever. Double rewards."><input type="checkbox" id="liveq"> 🎮 Live (you both make the calls · double rewards) ${QM}</label>` : ''}<div class="s">${isFull(me) ? 'Anyone can challenge it. You host (home field), and the game is played the moment they accept.' : 'Fill every spot in your lineup first.'}</div>`}</div>
     ${others.length ? others.map(q => `<div class="row" data-tip="${tipOf(q)}"><div><div class="t">${sideName(q)}</div><div class="s">${q.competitive ? `${COMP_BADGE} · ` : ''}${q.balanced ? `${BAL_BADGE} · ` : ''}${q.live ? `${LIVE_BADGE} · ` : ''}<a href="profiles.html?id=${encodeURIComponent(q.pid)}" data-vmuser="${esc(q.pid)}" style="color:inherit">${esc(q.name)}</a> · OVR ${q.ovr} · queued ${ago(q.at)}</div></div>
       <div class="acts"><button class="btn sm" data-scout="${q.qid}" title="See their players, plans and perks">👀</button>${me && !canPlay(q) && q.competitive ? '<span class="muted" style="font-size:12px">Needs a competitive lineup</span>' : ''}${me && canPlay(q) ? `<span class="odd" data-tip="<b>Your chances</b>From both lineups' ratings, on the road.">${Math.round(100 * odds(q))}%</span><button class="btn go sm" data-ch="${q.qid}" data-bal="${q.balanced ? 1 : ''}">${q.live ? '🎮 Play live' : '⚔ Challenge'}</button>` : ''}</div></div>`).join('')
       : '<p class="empty">No one else is queued right now.</p>'}<div class="err" id="qErr"></div>`;
@@ -790,6 +791,17 @@ function drawBots() {
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 let LIVE_SHOWN = 0, LIVE_ID = null; // scoring plays already on screen (new ones are revealed one at a time), and of which game
 const SIDE2 = k => (k === 'home' ? 'away' : 'home');
+// ❓ how a live call is worked out (the hover on the ❓)
+const LIVE_HELP = '<b>🎮 How a live call is worked out</b>Both calls make one number: the offense\'s chance that its play works. The defense sees the other side of it (35% to work is 65% to stop it). It\'s made of:<br>'
+  + '• <b style="display:inline">The situation</b>: 43–52% to start with (a two-minute drill is 45%, 3rd & long 43%, 4th down 52%).<br>'
+  + '• <b style="display:inline">The matchup</b>: your call against theirs, up to ±33%. A better coach on the side it favors makes it bigger (up to 25% more).<br>'
+  + '• <b style="display:inline">Grades</b>: the players who matter on your call against theirs on theirs. 10 grade points is 3%.<br>'
+  + '• <b style="display:inline">Styles</b>: how well those players suit the calls. 10 style points is 4.5%.<br>'
+  + '• <b style="display:inline">✨ Perks</b>: all of both sides\' that are on, up to ±20% together.<br>'
+  + 'It\'s always between 8% and 92%. One roll decides it, and how it goes: a play that works is good or a <b style="display:inline">big play</b>, one that doesn\'t is a stop or a <b style="display:inline">disaster</b>, by how risky both calls are.<br>'
+  + 'Whoever calls second gets a 🔎 read of the first call, right 60–88% of the time (their QB or linebacker). The % you see is against the read, so it\'s wrong when the read is. Hover any call for its own numbers.';
+const QM = `<span class="qm" data-tip="${LIVE_HELP.replace(/"/g, '&quot;')}">?</span>`;
+const signed = x => `${x >= 0.005 ? '+' : x <= -0.005 ? '−' : '±'}${Math.abs(Math.round(100 * x))}%`;
 // what a call button says: its counters among what they can call, your fit, your chance (and if the 🔎 read is right), your perks on it
 const callInfo = (L, c) => {
   if (c === 'punt') return { icon: '🦵', name: 'Punt', sub: 'Play it safe: nobody scores.' };
@@ -797,9 +809,12 @@ const callInfo = (L, c) => {
   const m = L.moment, off = m.side === 'off', mine = L.cards[L.me], theirs = L.cards[SIDE2(L.me)], K = UT.CALLS[c], offHome = off === (L.me === 'home'), opp = m.opp.filter(x => UT.CALLS[x]);
   const odds = x => (off ? UT.callOdds(m.kind, c, x, mine, theirs, offHome) : 1 - UT.callOdds(m.kind, x, c, theirs, mine, offHome)), v = x => (off ? UT.LVS[c][x] : -UT.LVS[x][c]);
   const ic = l => l.map(x => UT.CALLS[x].icon).join('') || '–', f = UT.callFit(mine, c);
+  const vsL = m.read?.call ? [m.read.call] : opp, parts = vsL.map(x => (off ? UT.callParts(m.kind, c, x, mine, theirs, offHome) : UT.callParts(m.kind, x, c, theirs, mine, offHome)));
+  const av = k => parts.reduce((a, p) => a + p[k], 0) / parts.length * (off ? 1 : -1), shownP = m.read?.call ? odds(m.read.call) : opp.reduce((s, x) => s + odds(x), 0) / opp.length;
+  const tip = `<b>${K.icon} ${K.name} ${m.read?.call ? `against ${UT.CALLS[m.read.call].icon} ${UT.CALLS[m.read.call].name} (the read)` : 'against everything they can call, on average'}</b>The situation ${Math.round(100 * (off ? parts[0].base : 1 - parts[0].base))}%<br>The matchup ${signed(av('match'))}<br>Grades ${signed(av('grade'))}<br>Styles ${signed(av('style'))}<br>✨ Perks (both sides) ${signed(av('perks'))}<br>= ${Math.round(100 * shownP)}% to ${off ? 'work' : 'stop them'}${shownP > 0.915 || shownP < 0.085 ? ' (the limit is 8–92%)' : ''}<br>${off ? `When it works, a big play ${Math.round(100 * Math.max(0.03, K.boom))}% of the time; when it fails, a disaster ${Math.round(100 * Math.max(0.02, K.risk))}% (before their call and perks).` : ''}`;
   const pkOf = x => UT.livePerks({ kind: m.kind, o: off ? c : x, d: off ? x : c, offHome }, off ? mine : theirs, off ? theirs : mine).list.filter(p => p.off === off);
   const pk = [...new Map((m.read?.call ? [m.read.call] : opp).flatMap(pkOf).map(p => [p.name + p.who, p])).values()];
-  return { icon: K.icon, name: K.name, p: opp.reduce((s, x) => s + odds(x), 0) / opp.length, r: m.read?.call ? odds(m.read.call) : null, lo: Math.min(...opp.map(odds)), hi: Math.max(...opp.map(odds)), perks: pk,
+  return { icon: K.icon, name: K.name, p: opp.reduce((s, x) => s + odds(x), 0) / opp.length, r: m.read?.call ? odds(m.read.call) : null, lo: Math.min(...opp.map(odds)), hi: Math.max(...opp.map(odds)), perks: pk, tip,
     sub: `Beats ${ic(opp.filter(x => v(x) >= 1))} · loses to ${ic(opp.filter(x => v(x) <= -1))} · grade ${Math.round(f.g)}, style ${f.st >= 0 ? '+' : '−'}${Math.abs(Math.round(f.st))}` };
 };
 function showLive(L, res = null) {
@@ -837,6 +852,7 @@ function showLive(L, res = null) {
   setTimeout(step, res ? 900 : 200);
   if (!pvp || m.i === 0) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   async function call(body) {
+    tipEl.style.display = 'none';
     el.querySelectorAll('.callb, #simRest').forEach(b => (b.disabled = true));
     if (pvp) { const r = await act('pvp', { id: L.id, ...(body.call ? { act: 'call', call: body.call, i: m.i } : body) }, $('liveErr'), true); if (!r) el.querySelectorAll('.callb, #simRest').forEach(b => (b.disabled = false)); return pvpTick(); }
     const r = await act('live', { ...body, i: m.i }, $('liveErr'), true);
@@ -851,11 +867,11 @@ function showLive(L, res = null) {
     const mineP = L.me === 'home' ? L.h : L.a, theirP = L.me === 'home' ? L.a : L.h, you = mineP - theirP, sit = you > 0 ? `You're up ${mineP}-${theirP}` : you < 0 ? `You're down ${theirP}-${mineP}` : `Tied ${mineP}-${theirP}`;
     const open = !pvp || L.yourTurn, oppN = pvp ? esc(L.opp.name) : 'The bot';
     const order = pvp ? (L.first ? `You call first: ${oppN} gets a read of it.` : `${oppN} calls first, so you get a read.`) : "The bot's call is in, and hidden.";
-    $('moment').innerHTML = `<div class="moment"><div class="mh"><span class="mq">Q${m.q} ${clock(m.t)}</span><b>${m.side === 'off' ? '🏈' : '🛡️'} ${esc(m.name)}</b><span>${esc(m.text)}</span></div>
+    $('moment').innerHTML = `<div class="moment"><div class="mh"><span class="mq">Q${m.q} ${clock(m.t)}</span><b>${m.side === 'off' ? '🏈' : '🛡️'} ${esc(m.name)}</b><span>${esc(m.text)}</span><span style="margin-left:auto">${QM}</span></div>
       <div class="ms">${sit}. ${m.side === 'off' ? 'Your ball.' : 'Their ball.'} ${order}${pvp ? (L.clock ? ` <b class="tleft" id="tleft"></b>` : ' <b>⏸ Saved, no clock.</b>') : ''}</div>
       ${m.read ? `<div class="mread">🔎 Pre-snap read: <b>${m.read.call ? UT.CALLS[m.read.call].icon + ' ' : ''}${esc(m.read.look)}</b> <span class="muted">· ${esc(m.read.by)} reads it right about ${m.read.odds}% of the time</span></div>` : ''}
       ${pvp && L.picked ? `<div class="waiting">✓ Your call is in: ${UT.CALLS[L.picked] ? `${UT.CALLS[L.picked].icon} ${esc(UT.CALLS[L.picked].name)}` : esc(L.picked)}<div class="s">Waiting for ${oppN}…</div></div>` : !open ? `<div class="waiting">⏳ Waiting for ${oppN} to call it…${L.clock ? '' : '<div class="s">No clock on this one: close it and come back any time. After 3 days without a call, it is picked at random.</div>'}</div>` : ''}
-      ${open ? `<div class="calls">${m.calls.map(c => { const x = callInfo(L, c); return `<button class="callb" data-call="${c}"><b>${x.icon} ${esc(x.name)}</b>${x.p != null ? `<div class="p">${L.first && x.hi != null ? `${Math.round(100 * x.lo)}–${Math.round(100 * x.hi)}` : Math.round(100 * (x.r ?? x.p))}%</div><span>${c === 'kick' ? 'to make it' : L.first ? `${m.side === 'off' ? 'to work' : 'to stop them'}, depending on their answer` : `${m.side === 'off' ? 'to work' : 'to stop them'}${x.r != null ? ` against the read (${Math.round(100 * x.p)}% against a random call)` : ', whatever they call'}`}</span>` : ''}<span>${esc(x.sub)}</span>${(x.perks || []).map(p => `<span class="pc">${p.icon} ${esc(p.name)} (${esc(p.who)})</span>`).join('')}</button>`; }).join('')}</div>
+      ${open ? `<div class="calls">${m.calls.map(c => { const x = callInfo(L, c); return `<button class="callb" data-call="${c}" ${x.tip ? `data-tip="${esc(x.tip)}"` : ''}><b>${x.icon} ${esc(x.name)}</b>${x.p != null ? `<div class="p">${L.first && x.hi != null ? `${Math.round(100 * x.lo)}–${Math.round(100 * x.hi)}` : Math.round(100 * (x.r ?? x.p))}%</div><span>${c === 'kick' ? 'to make it' : L.first ? `${m.side === 'off' ? 'to work' : 'to stop them'}, depending on their answer` : `${m.side === 'off' ? 'to work' : 'to stop them'}${x.r != null ? ` against the read (${Math.round(100 * x.p)}% against a random call)` : ', whatever they call'}`}</span>` : ''}<span>${esc(x.sub)}</span>${(x.perks || []).map(p => `<span class="pc">${p.icon} ${esc(p.name)} (${esc(p.who)})</span>`).join('')}</button>`; }).join('')}</div>
       <p class="muted" style="font-size:12px;margin:8px 0 0">${m.read?.call ? 'It\'s worked out against the read, which can be wrong: their real call is hidden until both are in. ' : ''}${L.first ? 'You call first and they answer with a read of it, so you see the range: their best answer to their worst. ' : ''}The % is the chance your call ${m.side === 'off' ? 'works (a good gain or a big play)' : 'stops theirs'}, from the matchup, both teams\' cards and perks. It isn\'t the chance of a touchdown: a play that works can end in a TD, a field goal or just a first down, and one that fails can still leave a field goal, or blow up.<br>They can call: ${m.opp.map(x => (UT.CALLS[x] ? `${UT.CALLS[x].icon} ${esc(UT.CALLS[x].name)}` : x === 'kick' ? '🥅 Kick' : '🦵 Punt')).join(' · ')}</p>` : ''}</div>`;
     $('moment').querySelectorAll('[data-call]').forEach(b => (b.onclick = () => { b.classList.add('sel'); call({ call: b.dataset.call }); }));
   }
@@ -941,20 +957,17 @@ function drawSeason() {
   const me = S.me;
   if (!me) { $('season').innerHTML = '<p class="empty">Sign in to play a season.</p>'; $('seasonHist').hidden = true; return; }
   if (HOLD === 'season') return; // a season is being revealed
-  const fav = (() => { try { return localStorage.getItem('vm.utSched') || VM.pref('fav') || ''; } catch { return ''; } })();
   const R = UT.SEASON_REWARD, last = me.seasons[0], today = last && new Date(last.at).toDateString() === new Date().toDateString();
   const pay = x => (SEA() ? `${Math.round(x / 2)} coins + ${(me.xpRules?.run || 0) + Math.round(x / 4)} XP` : `${x} points`);
   $('season').innerHTML = `<h2>📅 Schedule${SEA() ? ` · ${esc(me.season.plan.name)}` : ''}</h2>
-    <p class="muted" style="text-align:center;margin:0 0 12px;font-size:13px">One run a day: your lineup takes over a real team's schedule this season, like the 17-0 page. Make the playoffs with 10+ wins (13+ earns a bye). 🎮 Reach the Super Bowl and you play it live.<br>
+    <p class="muted" style="text-align:center;margin:0 0 12px;font-size:13px">One run a day: your lineup takes over a random team's schedule this season. Make the playoffs with 10+ wins (13+ earns a bye). 🎮 Reach the Super Bowl and you play it live. The better your team, the tougher its schedule.<br>
       <b style="color:var(--gold)">${pay(R.played)}</b> for playing, <b style="color:var(--gold)">${pay(R.playoffs)}</b> for making the playoffs, <b style="color:var(--gold)">${pay(R.champ)}</b> for winning the Super Bowl… and something special if you never lose. 🤫</p>
-    <div class="bar2" style="margin:0 0 6px"><label>Schedule <select id="sched">${(S.teams || []).map(t => `<option value="${t.t}" ${t.t === fav ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
-      ${me.seasonReady ? `<button class="btn go" id="playSeason" ${isFull(me) ? '' : 'disabled'}>▶ Play today's season</button>` : '<button class="btn" disabled>✓ Played today. Next season tomorrow.</button>'}</div>
+    <div class="bar2" style="margin:0 0 6px">${me.seasonReady ? `<button class="btn go" id="playSeason" ${isFull(me) ? '' : 'disabled'}>▶ Play today's season</button>` : '<button class="btn" disabled>✓ Played today. Next season tomorrow.</button>'}</div>
     <div class="err" id="seasonErr">${isFull(me) ? '' : 'Fill every spot in your lineup first.'}</div>
     <div id="seasonOut">${today ? seasonHtml(last) : ''}</div>`;
   if ($('playSeason')) $('playSeason').onclick = async () => {
-    const team = $('sched').value; try { localStorage.setItem('vm.utSched', team); } catch {}
     $('playSeason').disabled = true;
-    const r = await act('season', { team }, $('seasonErr'), true);
+    const r = await act('season', {}, $('seasonErr'), true);
     if (r) revealSeason(r); else drawSeason();
   };
   // past seasons

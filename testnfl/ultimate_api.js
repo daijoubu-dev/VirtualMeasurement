@@ -629,18 +629,19 @@ const ACTIONS = {
     if (sea && !UT.seasonPlan(ut.n).schedule) throw new Error('📅 Schedule runs come to seasonal mode from Season 2.');
     if (ut.seasonDay === today()) throw new Error("You've played today's season. The next one is tomorrow.");
     if (!ready(ut)) throw new Error(notReady(ut));
-    if (!L.sched[b.team]?.length) throw new Error("Pick a team's schedule to play.");
+    const teams = L.teams.map(x => x.t).filter(t => L.sched[t]?.length), F = teams[Math.floor(Math.random() * teams.length)]; // a random team's schedule
+    if (!F) throw new Error("This season's schedule isn't in yet.");
     if (ut.live) throw new Error(ut.live.sb ? 'Your Super Bowl is waiting: finish it in 🤖 Bots first.' : 'Finish your live bot game first (🤖 Bots).');
     const roll = sea && UT.seasonPlan(ut.n).mods.schedule === 'roll', run = (ut.runs = (ut.runs || 0) + 1), seed = () => Math.floor(Math.random() * 2 ** 31);
     // 🌈 Mythic Madness: everyone's third run is a perfect season; the others are a high roll (10+ wins against boosted teams)
     let s;
-    if (roll && run === 3) s = UT.simSeason(cardsOf(ut), L, b.team, seed(), { perfect: true });
-    else for (let k = 0; k < 40; k++) { s = UT.simSeason(cardsOf(ut), L, b.team, seed(), { sb: 'live', handicap: roll ? Math.max(0, UT.ratings(cardsOf(ut)).ppg - UT.ratings(cardsOf(ut)).pa - 13) : 0 }); if (!roll || s.wins >= 10) break; }
+    if (roll && run === 3) s = UT.simSeason(cardsOf(ut), L, F, seed(), { perfect: true });
+    else for (let k = 0; k < 40; k++) { s = UT.simSeason(cardsOf(ut), L, F, seed(), { sb: 'live', handicap: roll ? Math.max(0, UT.ratings(cardsOf(ut)).ppg - UT.ratings(cardsOf(ut)).pa - 13) : UT.schedHandicap(cardsOf(ut)) }); if (!roll || s.wins >= 10) break; }
     ut.seasonDay = today();
-    s = { at: new Date().toISOString(), team: ut.team, name: L.teams.find(x => x.t === b.team)?.name, ...s };
+    s = { at: new Date().toISOString(), team: ut.team, name: L.teams.find(x => x.t === F)?.name, ...s };
     if (!s.pending) return endRun(p, ut, ctx, s, null, out);
     // 🏆 the Super Bowl is a live game against a bot standing in for the other team; the run is settled when it ends
-    const opp = s.post[s.post.length - 1].opp, nm = L.teams.find(x => x.t === opp), level = roll ? 'hard' : 'medium', bot = UT.makeBot(pools(), level);
+    const opp = s.post[s.post.length - 1].opp, nm = L.teams.find(x => x.t === opp), level = roll ? 'hard' : UT.sbLevel(cardsOf(ut)), bot = UT.makeBot(pools(), level);
     ut.seasons = [s, ...ut.seasons].slice(0, 20);
     ut.live = { ...newLive(level, { ...side(p, ut), tactics: UT.planOf(p.prefs?.tactics) }, { pid: null, ...bot, name: nm?.name || opp, team: nm?.name || opp, abbr: opp }, seed()), sb: s };
     out.season = s; out.live = livePublic(ut.live);
@@ -836,7 +837,7 @@ const summaryOf = g => ({ gid: g.gid, at: g.at, hs: g.hs, as: g.as, ot: g.ot, wi
 //   GET  /api/ut/user/<profile id>      a player's name, title, records and showcase, for the hover popup on their name
 //   POST /api/ut/<id>/<action>          team {name, abbr} · daily · open {pack} · lineup {lineup | 'best', which?} · sell {uids} · tradeup {uids}
 //                                       queue {cancel?, tactics, balanced?, competitive?} · challenge {qid, tactics} · seen {gid} · bot {level, tactics}
-//                                       season {team} · teampack {id} · collect {id}        (tactics = { off, def, tempo }, see UT.TACTICS)
+//                                       season · teampack {id} · collect {id}        (tactics = { off, def, tempo }, see UT.TACTICS)
 //                                       bot {level, tactics, live: true} starts a 🎮 live game · live {call} | live {sim: true} plays it
 //                                       🎮 pvp {id?, act: ready | decline | toss {call} | choose {pick} | call {call, i} | pause | auto | leave}: a live game against a player (queue {live: true} starts one)
 //                                       🏪 list {uid, price} · unlist {id} · buy {id}    🤝 trade {to, uid, pts?} · tradeact {id, act, uids?, pts?}

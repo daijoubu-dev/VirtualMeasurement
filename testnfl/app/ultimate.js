@@ -665,6 +665,10 @@
   // L = { season, teams: [{ t, name, nick, conf }], off: {t: pts}, def: {t: pts allowed}, lg, sched: {t: [{ week, opp, home }]} }
   // Your coach counts (in your points scored and allowed) and so does your stadium's home field in home games.
   const SEASON_REWARD = { played: 100, playoffs: 200, champ: 300, perfect: 1000 };
+  // 📅 the better the team, the harder its schedule: past a 4-point margin, only 28% of the rest counts
+  const schedHandicap = C => { const R = ratings(C), m = R.ppg - R.pa; return m > 4 ? (m - 4) * 0.72 : 0; };
+  // and the Super Bowl (played live) is against a bot near its level
+  const sbLevel = C => { const o = ratings(C).ovr; return o >= 90 ? 'hard' : o >= 72 ? 'medium' : 'easy'; };
   // opts: handicap (points a game the opponents get), perfect (never lose), sb: 'live' (stop at the Super Bowl, to be played live)
   function simSeason(cards, L, F, seed, opts = {}) {
     const rand = rng(seed), R = ratings(cards), hc = (opts.handicap || 0) / 2;
@@ -896,9 +900,15 @@
     return out;
   }
   // the chance the offense's call works against the defense's
-  function callOdds(kind, o, d, offC, defC, offHome = true) {
+  // (callParts: what it's made of, for the page: the situation, the matchup with the coach's say, grades, styles, perks)
+  const ODDS_MIN = 0.08, ODDS_MAX = 0.92;
+  function callParts(kind, o, d, offC, defC, offHome = true) {
     const vs = LVS[o][d], mult = coachMult(coachOf(vs > 0 ? offC : defC)), a = callFit(offC, o), b = callFit(defC, d);
-    return Math.max(0.08, Math.min(0.92, MOMENTS[kind].base + vs * 0.11 * mult + (a.g - b.g) * 0.003 + (a.st - b.st) * 0.0045 + livePerks({ kind, o, d, offHome }, offC, defC).odds));
+    return { base: MOMENTS[kind].base, match: vs * 0.11 * mult, grade: (a.g - b.g) * 0.003, style: (a.st - b.st) * 0.0045, perks: livePerks({ kind, o, d, offHome }, offC, defC).odds };
+  }
+  function callOdds(kind, o, d, offC, defC, offHome = true) {
+    const p = callParts(kind, o, d, offC, defC, offHome);
+    return Math.max(ODDS_MIN, Math.min(ODDS_MAX, p.base + p.match + p.grade + p.style + p.perks));
   }
   const LOOKS = {
     blitz: 'Linebackers mugged up in the gaps, nobody deep', fire: 'A lineman standing up, ready to drop', box: 'Eight in the box', spy: 'A linebacker mirroring the QB', zone: 'Two deep safeties, corners playing off', prevent: 'Three safeties way back', man: 'Corners pressed up, one deep safety', robber: 'A safety creeping toward the middle',
@@ -964,7 +974,7 @@
     return out;
   }
 
-  const out = { sellValue, styleOf, mainStyle, planGr, STYLE_MAX, LEGENDS, legendCard, SEASONS, seasonPlan, seasonName, seasonPools, BOT_CAP, LOOKS, readOdds, liveRead, LIVE, CALLS, LVS, MOMENTS, OFF_CALLS, DEF_CALLS, liveMoments, lastBall, callsFor, callFit, callOdds, livePerks, botCall, liveResolve, cardFits, PERKS, perkOf, weakStyle, planFit, fitOf, suitedPlan, coachMult, OFF_FIT, DEF_FIT, avgGr, SEASON, seasonNow, seasonSpan, milestoneText, seasonCards, SLOTS, STAFF, REQUIRED, GROUPS, NAMES, RARITY, rarityOf, PACKS, DAILY, REWARD, GAME_CARD, TEAM_PACK, COLLECTION_PTS, makeCollections, openTeamPack, gameCard, photos, teamKey, SET_CAP, baseKey, TRADE_UP, TRADE_N, tradeUpCard, BACKUP, NO_COACH, HFA, BOTS, botOdds, botPay, COMP, compCost, compCheck, compBest, SEASON_REWARD, TACTICS, DEFAULT_PLAN, VS,
+  const out = { sellValue, styleOf, mainStyle, planGr, STYLE_MAX, LEGENDS, legendCard, SEASONS, seasonPlan, seasonName, seasonPools, BOT_CAP, LOOKS, readOdds, liveRead, LIVE, CALLS, LVS, MOMENTS, OFF_CALLS, DEF_CALLS, liveMoments, lastBall, callsFor, callFit, callOdds, callParts, schedHandicap, sbLevel, livePerks, botCall, liveResolve, cardFits, PERKS, perkOf, weakStyle, planFit, fitOf, suitedPlan, coachMult, OFF_FIT, DEF_FIT, avgGr, SEASON, seasonNow, seasonSpan, milestoneText, seasonCards, SLOTS, STAFF, REQUIRED, GROUPS, NAMES, RARITY, rarityOf, PACKS, DAILY, REWARD, GAME_CARD, TEAM_PACK, COLLECTION_PTS, makeCollections, openTeamPack, gameCard, photos, teamKey, SET_CAP, baseKey, TRADE_UP, TRADE_N, tradeUpCard, BACKUP, NO_COACH, HFA, BOTS, botOdds, botPay, COMP, compCost, compCheck, compBest, SEASON_REWARD, TACTICS, DEFAULT_PLAN, VS,
     planOf, randomPlan, makePools, openPack, ratings, expected, simGame, makeBot, simSeason, finishRun };
   if (typeof module !== 'undefined' && module.exports) module.exports = out; else root.VM_UT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
