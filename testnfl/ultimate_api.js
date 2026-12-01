@@ -26,7 +26,7 @@ const QUEUE = path.join(UDIR, 'queue.json'), GAMES = path.join(UDIR, 'games.json
 const KEEP_GAMES = 500; // results listed (every game file is kept)
 // 🏪 the marketplace (market.json: listings, each holding its card until it's bought or taken back) and 🤝 trade offers
 // (trades.json). Both are for the permanent collection only.
-const MARKET = path.join(UDIR, 'market.json'), TRADES = path.join(UDIR, 'trades.json');
+const PVP = path.join(UDIR, 'livegames.json'), MARKET = path.join(UDIR, 'market.json'), TRADES = path.join(UDIR, 'trades.json');
 const MARKET_RARITIES = ['legendary', 'mythic'], SEA_MARKET_RARITIES = ['epic', 'legendary', 'mythic'], MAX_LISTINGS = 10, MAX_PRICE = 1e6, MAX_OPEN = 20;
 // VM_SEASON_EPOCH (milliseconds) moves the season calendar, for testing; normally Season 1 starts on UT.SEASON.epoch
 const EPOCH = +process.env.VM_SEASON_EPOCH || UT.SEASON.epoch;
@@ -96,6 +96,7 @@ profiles.setTouch(p => { if (p.ut?.rec && p.ut.rec.pf == null) Object.assign(p.u
 function utOf(p) {
   const ut = (p.ut ||= { team: defaultTeam(p), cards: [], lineup: {}, starter: false, daily: '', rec: { w: 0, l: 0 }, unseen: [] });
   // added later: filled in (never reset) for profiles made before them
+  if (ut.live && ut.live.v !== 2) delete ut.live;
   ut.bot ||= { rec: {}, day: '', pts: 0 }; ut.seasons ||= []; ut.seasonDay ||= ''; ut.titles ||= 0; ut.collected ||= {}; ut.comp ||= {};
   if (ut.staff === undefined) ut.staff = false; // the Staff pack is for everyone, including teams made before coaches and stadiums
   // 📸 cards opened before cards had photos get their player's headshot
@@ -107,6 +108,7 @@ function seaOf(p) {
   const n = seasonNow(); if (!n) return null;
   if (!p.sea || p.sea.n !== n) p.sea = { n, cards: [], lineup: {}, comp: {}, starter: false, daily: '', coins: UT.SEASON.coins, rec: { w: 0, l: 0, pf: 0, pa: 0 }, unseen: [], bot: { rec: {}, day: '', pts: 0 }, xp: 0, got: [], xpDay: { day: '', games: 0 }, seasonDay: '', seasons: [] };
   p.sea.seasons ||= []; p.sea.seasonDay ||= '';
+  if (p.sea.live && p.sea.live.v !== 2) delete p.sea.live;
   p.sea.team = utOf(p).team; // the team name is shared between the modes
   return p.sea;
 }
@@ -143,13 +145,13 @@ function state(p, mode = 'main') {
     return { mode, unit: 'coins', team: sea.team, cards: sea.cards, lineup: sea.lineup, comp: isComp(sea) ? sea.lineup : {}, compErr: isComp(sea) ? UT.compCheck(cardsOf(sea)) : null, compOnly: isComp(sea), starter: sea.starter, staff: true, collected: {},
       seasonReady: sea.seasonDay !== today(), seasons: sea.seasons.slice(0, 10), schedule: plan.schedule,
       dailyReady: sea.daily !== today(), daily: UT.SEASON.daily, rec: sea.rec, unseen: sea.unseen, balance: sea.coins, points: p.balance, packs: ['season'],
-      bot: { rec: sea.bot.rec, ptsToday: sea.bot.day === today() ? sea.bot.pts : 0, winsToday: sea.bot.day === today() ? sea.bot.wins || 0 : 0, cap: plan.botCap }, live: sea.live ? livePublic(sea.live) : null, tactics: UT.planOf(p.prefs?.tactics), balanced: !!p.prefs?.balanced,
+      bot: { rec: sea.bot.rec, ptsToday: sea.bot.day === today() ? sea.bot.pts : 0, winsToday: sea.bot.day === today() ? sea.bot.wins || 0 : 0, lossesToday: sea.bot.day === today() ? sea.bot.losses || 0 : 0, cap: plan.botCap, levels: plan.mods.bots || null }, live: sea.live ? livePublic(sea.live) : null, pvp: pvpOf(p.id), livePvp: plan.livePvp, xpRules: plan.xp, tactics: UT.planOf(p.prefs?.tactics), balanced: !!p.prefs?.balanced,
       season: { n, plan, starts: sp.starts, ends: sp.ends, xp: sea.xp, got: sea.got, doubleLeft: Math.max(0, UT.SEASON.doubleXp - (sea.xpDay.day === today() ? sea.xpDay.games : 0)),
         cards: sCards(n), board: seasonBoard(n), last: last ? { n: last.n, name: UT.seasonName(last.n), champion: last.standings.find(r => r.pid === last.champion) || null, top: last.standings.slice(0, 5) } : null } };
   }
   const ut = utOf(p);
   return { mode, unit: 'points', team: ut.team, cards: ut.cards, lineup: ut.lineup, starter: ut.starter, dailyReady: ut.daily !== today(), daily: UT.DAILY, rec: ut.rec, unseen: ut.unseen, balance: p.balance,
-    packs: ['standard', 'premium', 'legend'], bot: { rec: ut.bot.rec, ptsToday: ut.bot.day === today() ? ut.bot.pts : 0 }, live: ut.live ? livePublic(ut.live) : null, seasonReady: ut.seasonDay !== today(), seasons: ut.seasons.slice(0, 10), titles: ut.titles,
+    packs: ['standard', 'premium', 'legend'], bot: { rec: ut.bot.rec, ptsToday: ut.bot.day === today() ? ut.bot.pts : 0 }, live: ut.live ? livePublic(ut.live) : null, pvp: pvpOf(p.id), livePvp: true, seasonReady: ut.seasonDay !== today(), seasons: ut.seasons.slice(0, 10), titles: ut.titles,
     staff: ut.staff, collected: ut.collected, tactics: UT.planOf(p.prefs?.tactics), balanced: !!p.prefs?.balanced, competitive: !!p.prefs?.competitive,
     comp: ut.comp, compErr: UT.compCheck(cardsOf(ut, 'comp')),
     rookie: { earned: profiles.earnedOf(p), until: profiles.ROOKIE_UNTIL, bundle: !ut.rookie && profiles.earnedOf(p) < profiles.ROOKIE_UNTIL } };
@@ -448,9 +450,10 @@ const ACTIONS = {
       if (err) throw new Error(err);
       if (!sn) (p.prefs ||= {}).competitive = competitive;
       // ⚖️ a balanced game: no game plans for either side (marked on the queue, so the challenger skips the plan screen too)
-      const balanced = !!b.balanced;
+      const balanced = !!b.balanced, live = !!b.live; // 🎮 live: both players make the calls
+      if (live && sn && !UT.seasonPlan(sn).livePvp) throw new Error('Live games against players come to seasonal mode in Season 2.');
       (p.prefs ||= {}).balanced = balanced;
-      q.push({ qid: uid(), at: new Date().toISOString(), ...side(p, ut, competitive ? 'comp' : 'main'), balanced, competitive, ...(sn ? { seasonal: sn } : {}), tactics: balanced ? { ...UT.DEFAULT_PLAN } : planFrom(p, b) }); // the game plan stays secret until the game
+      q.push({ qid: uid(), at: new Date().toISOString(), ...side(p, ut, competitive ? 'comp' : 'main'), balanced, competitive, ...(live ? { live } : {}), ...(sn ? { seasonal: sn } : {}), tactics: balanced ? { ...UT.DEFAULT_PLAN } : planFrom(p, b) }); // the game plan stays secret until the game
     }
     writeJson(QUEUE, q);
   },
@@ -462,44 +465,42 @@ const ACTIONS = {
     if (!!e.seasonal !== seasonal || (seasonal && e.seasonal !== ctx.ut.n)) throw new Error(seasonal ? "That's a permanent-mode game." : "That's a seasonal game: switch to seasonal mode to play it.");
     const ut = ctx.ut, err = e.competitive ? UT.compCheck(cardsOf(ut, 'comp')) : !ready(ut) && notReady(ut);
     if (err) throw new Error(err);
-    const host = profiles.load(e.pid);
     const seed = Math.floor(Math.random() * 2 ** 31), home = { ...e }, away = { ...side(p, ut, e.competitive ? 'comp' : 'main'), tactics: e.balanced ? { ...UT.DEFAULT_PLAN } : planFrom(p, b) };
     delete home.qid;
+    if (e.live) { // 🎮 the host has to say they're there first
+      if (pvpBusy(p.id)) throw new Error("You're already in a live game.");
+      if (pvpBusy(e.pid)) throw new Error("They're in a live game right now. Try again when it's over.");
+      const G = { id: uid() + uid(), at: new Date().toISOString(), seasonal: seasonal ? e.seasonal : 0, balanced: !!e.balanced, competitive: !!e.competitive, status: 'wait', by: Date.now() + PVP_READY, home, away, seed, moments: UT.liveMoments(seed, true), i: 0, picks: {}, misses: { home: 0, away: 0 }, done: [], extras: [] };
+      savePvp(g => { g[G.id] = G; });
+      writeJson(QUEUE, q.filter(x => x !== e));
+      out.pvp = pvpOf(p.id);
+      return;
+    }
     const sim = { ...UT.simGame(home, away, seed), ...(e.balanced ? { balanced: true } : {}), ...(e.competitive ? { competitive: true } : {}), ...(seasonal ? { seasonal: e.seasonal } : {}) };
-    // 🎁 a card for each side (better odds for the winner); the host's shows up in the replay. Seasonal games give seasonal cards.
-    const gp = seasonal ? seaPools(e.seasonal) : pools(); // (a seasonal game's cards follow the season's rules)
-    const reward = { home: { u: uid(), ...UT.gameCard(gp, sim.winner === 'home') }, away: { u: uid(), ...UT.gameCard(gp, sim.winner === 'away') } };
-    const game = { gid: uid() + uid(), at: new Date().toISOString(), seed, home, away, ...sim, reward };
-    writeJson(path.join(GDIR, game.gid + '.json'), game);
-    writeJson(GAMES, [summaryOf(game), ...readJson(GAMES, [])].slice(0, KEEP_GAMES));
+    const game = settlePvp({ gid: uid() + uid(), at: new Date().toISOString(), seed, home, away, ...sim }, p, out);
     writeJson(QUEUE, q.filter(x => x !== e));
-    // results, points (or coins and XP) and 🏆 for both teams (the host's unlocks show on their Achievements page)
-    const settle = (pr, mine, list) => {
-      const won = sim.winner === mine, them = mine === 'home' ? away : home, sc = `${Math.max(sim.hs, sim.as)}-${Math.min(sim.hs, sim.as)}`;
-      if (seasonal) {
-        const sea = seaOf(pr), us = mine === 'home' ? sim.hs : sim.as, opp = mine === 'home' ? sim.as : sim.hs;
-        sea.rec[won ? 'w' : 'l']++; sea.rec.pf = (sea.rec.pf || 0) + us; sea.rec.pa = (sea.rec.pa || 0) + opp;
-        sea.coins += won ? UT.SEASON.win : UT.SEASON.loss;
-        const x = addXp(pr, sea, won ? UT.SEASON.xp.win : UT.SEASON.xp.loss, list);
-        sea.cards.push(reward[mine]);
-        return x;
-      }
-      const rec = utOf(pr).rec; rec[won ? 'w' : 'l']++;
-      rec.pf = (rec.pf || 0) + (mine === 'home' ? sim.hs : sim.as); rec.pa = (rec.pa || 0) + (mine === 'home' ? sim.as : sim.hs);
-      profiles.credit(pr, (won ? UT.REWARD.win : UT.REWARD.loss) * (sim.competitive ? UT.COMP.mult : 1), `Ultimate Team${sim.competitive ? ' ⚔' : ''}: ${won ? 'beat' : 'lost to'} ${them.team} ${sc}`, { boost: true });
-      if (won) {
-        pr.counters.ut_wins = (pr.counters.ut_wins || 0) + 1;
-        profiles.award(pr, 'ut_win', list);
-        if ((mine === 'home' ? sim.as : sim.hs) === 0) profiles.award(pr, 'ut_shutout', list);
-        if (sim.comeback >= 14) profiles.award(pr, 'ut_comeback', list);
-      }
-      profiles.checkGoals(pr, list);
-      addCards(pr, [reward[mine]], 'Game reward', list);
-    };
-    if (host) { settle(host, 'home', []); const hu = seasonal ? seaOf(host) : host.ut; hu.unseen = [game.gid, ...hu.unseen].slice(0, 20); profiles.save(host); }
-    const x = settle(p, 'away', out.unlocked);
-    if (x) out.xp = x;
     out.game = game;
+  },
+  // 🎮 a live game against a player ({ act: 'ready' | 'decline' | 'call' | 'auto' | 'leave', call?, i? }): the host says they're
+  // ready (or not), then both make their calls. auto: the rest of your calls are picked for you. leave: done looking at the result.
+  pvp(p, b, out) {
+    const all = readJson(PVP, {}), G = Object.values(all).find(g => inGame(g, p.id)); if (!G) throw new Error('That live game is over.');
+    const me = G.home.pid === p.id ? 'home' : 'away';
+    if (b.act === 'decline') { if (G.status !== 'wait') throw new Error('The game has started.'); delete all[G.id]; writeJson(PVP, all); if (me === 'away') requeue(G); return; }
+    if (b.act === 'ready') { if (me !== 'home' || G.status !== 'wait') throw new Error('The game has started.'); G.status = 'play'; G.by = Date.now() + PVP_TURN; writeJson(PVP, all); return; }
+    if (b.act === 'leave') { if (G.status !== 'done') throw new Error("The game isn't over."); (G.left ||= []).push(p.id); if (G.left.length > 1) delete all[G.id]; writeJson(PVP, all); return; }
+    if (G.status !== 'play') throw new Error(G.status === 'wait' ? 'Waiting for the host.' : 'That game is over.');
+    if (b.act === 'auto') { G.misses[me] = 99; runPvp(G, p, out); }
+    else {
+      if (+b.i !== G.i) throw new Error('That play is over.');
+      const m = G.moments[G.i], off = m.off === me, side2 = m.first !== me;
+      if (G.picks[me]) throw new Error("You've made your call.");
+      if (side2 && !G.picks[m.first]) throw new Error('The other team calls first on this one.');
+      if (!UT.callsFor(m, off).includes(b.call)) throw new Error("That call isn't one of the options.");
+      G.picks[me] = b.call; G.misses[me] = 0; G.by = Date.now() + PVP_TURN;
+      runPvp(G, p, out);
+    }
+    writeJson(PVP, all);
   },
   seen(p, b, out, ctx) { ctx.ut.unseen = ctx.ut.unseen.filter(g => g !== b.gid); },
   // 🤖 a game against a bot: played right away, not listed with the results. A win pays that bot's flat amount
@@ -508,14 +509,14 @@ const ACTIONS = {
   // another while one is going just brings it back)
   bot(p, b, out, ctx) {
     const B = UT.BOTS[b.level]; if (!B) throw new Error('No such bot.');
-    const ut = ctx.ut;
+    const ut = ctx.ut, only = ctx.mode === 'season' ? UT.seasonPlan(ut.n).mods.bots : null;
+    if (only && !only.includes(b.level)) throw new Error('This season only has the Hall of Famers bot.');
     if (!ready(ut)) throw new Error(notReady(ut));
     if (b.live && ut.live) { out.live = livePublic(ut.live); return; }
     const bot = UT.makeBot(pools(), b.level), seed = Math.floor(Math.random() * 2 ** 31);
     const home = { ...side(p, ut), tactics: planFrom(p, b) }, away = { pid: null, ...bot };
     if (b.live) {
-      ut.live = { level: b.level, seed, at: new Date().toISOString(), home, away, moments: UT.liveMoments(seed), i: 0, done: [], extras: [] };
-      prepMoment(ut.live);
+      ut.live = newLive(b.level, home, away, seed);
       out.live = livePublic(ut.live);
       return;
     }
@@ -525,26 +526,24 @@ const ACTIONS = {
   live(p, b, out, ctx) {
     const ut = ctx.ut, L = ut.live; if (!L) throw new Error('No live game going. Start one from the 🤖 Bots tab.');
     const step = call => {
-      const m = L.moments[L.i];
-      if (!m.kind) m.kind = UT.finalKind(scoreAt(L, m).diff);
-      const calls = UT.callsFor(m.kind);
-      if (!calls.includes(call)) throw new Error("That call isn't one of the options.");
-      const me = { cards: L.home.cards, abbr: L.home.abbr, team: 'home' }, them = { cards: L.away.cards, abbr: L.away.abbr, team: 'away' };
-      const r = UT.liveResolve(m, call, me, them);
-      L.extras.push(...r.extras);
-      L.done.push({ kind: m.kind, q: m.q, t: m.t, call, off: r.off, def: r.def, ok: r.ok, good: r.good, odds: r.odds, vs: r.vs, text: r.text, ...(m.read ? { read: m.read, readOk: m.read === m.bot } : {}) });
-      L.i++;
-      if (L.i < L.moments.length && !L.moments[L.i].kind) L.moments[L.i].kind = UT.finalKind(scoreAt(L, L.moments[L.i]).diff);
+      const m = L.moments[L.i], mine = m.off === 'home';
+      if (!UT.callsFor(m, mine).includes(call)) throw new Error("That call isn't one of the options.");
+      playMoment(L, mine ? call : m.bot, mine ? m.bot : call);
       prepMoment(L);
     };
-    if (b.sim) while (L.i < L.moments.length) { const m = L.moments[L.i], c = UT.callsFor(m.kind || UT.finalKind(scoreAt(L, m).diff)).filter(x => x !== 'punt'); step(c[Math.floor(Math.random() * c.length)]); }
-    else step(String(b.call || ''));
-    out.result = L.done[L.done.length - 1];
+    if (b.sim) while (L.i < L.moments.length) { const m = L.moments[L.i], c = m.off === 'home' ? m.oc : m.dc; step(c[Math.floor(Math.random() * c.length)]); }
+    else { if (b.i !== undefined && +b.i !== L.i) throw new Error('That play is over.'); step(String(b.call || '')); }
+    out.result = seenBy(L.done[L.done.length - 1], 'home');
     if (L.i < L.moments.length) { out.live = livePublic(L); return; }
-    // the end: the whole game with every call in it, paid like a bot game × UT.LIVE.mult
+    // the end: the whole game with every call in it, paid like a bot game × UT.LIVE.mult (or it's the Super Bowl of a schedule run)
     const sim = UT.simGame(L.home, L.away, L.seed, { live: { scale: UT.LIVE.scale, extras: L.extras, final: true } });
     delete ut.live;
-    settleBot(p, ut, ctx, L.level, L.home, L.away, L.seed, sim, L.done, out);
+    if (L.sb) {
+      out.game = { gid: null, at: new Date().toISOString(), seed: L.seed, home: L.home, away: L.away, ...sim, bot: L.level, sb: true, live: true, moments: L.done.map(d => seenBy(d, 'home')), reward: 0, ...(ctx.mode === 'season' ? { seasonal: ut.n } : {}) };
+      endRun(p, ut, ctx, L.sb, sim, out);
+      return;
+    }
+    settleBot(p, ut, ctx, L.level, L.home, L.away, L.seed, sim, L.done.map(d => seenBy(d, 'home')), out);
   },
   // 🏪 put a card on the market ({ uid, price }): it leaves your collection until it sells or you take it back. Permanent:
   // Legendary and Mythic, for points. Seasonal: Epic and up, for this season's coins (gone when the season ends).
@@ -625,53 +624,173 @@ const ACTIONS = {
     if (ut.seasonDay === today()) throw new Error("You've played today's season. The next one is tomorrow.");
     if (!ready(ut)) throw new Error(notReady(ut));
     if (!L.sched[b.team]?.length) throw new Error("Pick a team's schedule to play.");
-    const s = UT.simSeason(cardsOf(ut), L, b.team, Math.floor(Math.random() * 2 ** 31));
-    const lost = s.post.find(g => !g.w), recStr = `${s.wins}-${s.losses}${s.ties ? '-' + s.ties : ''}`;
-    const how = s.perfect ? 'a perfect season' : s.champ ? 'Super Bowl champs' : lost ? `out in the ${lost.round}` : 'missed the playoffs';
+    if (ut.live) throw new Error(ut.live.sb ? 'Your Super Bowl is waiting: finish it in 🤖 Bots first.' : 'Finish your live bot game first (🤖 Bots).');
+    const roll = sea && UT.seasonPlan(ut.n).mods.schedule === 'roll', run = (ut.runs = (ut.runs || 0) + 1), seed = () => Math.floor(Math.random() * 2 ** 31);
+    // 🌈 Mythic Madness: everyone's third run is a perfect season; the others are a high roll (10+ wins against boosted teams)
+    let s;
+    if (roll && run === 3) s = UT.simSeason(cardsOf(ut), L, b.team, seed(), { perfect: true });
+    else for (let k = 0; k < 40; k++) { s = UT.simSeason(cardsOf(ut), L, b.team, seed(), { sb: 'live', handicap: roll ? Math.max(0, UT.ratings(cardsOf(ut)).ppg - UT.ratings(cardsOf(ut)).pa - 13) : 0 }); if (!roll || s.wins >= 10) break; }
     ut.seasonDay = today();
-    const coins = sea ? Math.round(s.reward / 2) : undefined;
-    ut.seasons = [{ at: new Date().toISOString(), team: ut.team, name: L.teams.find(x => x.t === b.team)?.name, ...s, ...(sea ? { coins } : {}) }, ...ut.seasons].slice(0, 20);
-    if (sea) { ctx.earn(coins); out.xp = addXp(p, ut, Math.round(s.reward / 4), out.unlocked); out.season = ut.seasons[0]; return; }
-    if (s.champ) ut.titles++;
-    profiles.credit(p, s.reward, `Ultimate Team season: ${recStr}, ${how}`, { boost: true });
-    profiles.award(p, 'ut_season', out.unlocked);
-    if (s.champ) profiles.award(p, 'ut_ring', out.unlocked);
-    if (s.perfect) profiles.award(p, 'ut_perfect', out.unlocked);
-    out.season = ut.seasons[0];
+    s = { at: new Date().toISOString(), team: ut.team, name: L.teams.find(x => x.t === b.team)?.name, ...s };
+    if (!s.pending) return endRun(p, ut, ctx, s, null, out);
+    // 🏆 the Super Bowl is a live game against a bot standing in for the other team; the run is settled when it ends
+    const opp = s.post[s.post.length - 1].opp, nm = L.teams.find(x => x.t === opp), level = roll ? 'hard' : 'medium', bot = UT.makeBot(pools(), level);
+    ut.seasons = [s, ...ut.seasons].slice(0, 20);
+    ut.live = { ...newLive(level, { ...side(p, ut), tactics: UT.planOf(p.prefs?.tactics) }, { pid: null, ...bot, name: nm?.name || opp, team: nm?.name || opp, abbr: opp }, seed()), sb: s };
+    out.season = s; out.live = livePublic(ut.live);
   },
 };
+// a schedule run's end (sim: its live Super Bowl): the result and what it pays
+function endRun(p, ut, ctx, s, sim, out) {
+  const sea = ctx.mode === 'season';
+  if (sim) s = UT.finishRun({ ...s, post: [...s.post.slice(0, -1), { ...s.post[s.post.length - 1], us: sim.hs, them: sim.as, w: sim.winner === 'home', ot: sim.ot, pending: false, live: true }] });
+  const lost = s.post.find(g => !g.w), recStr = `${s.wins}-${s.losses}${s.ties ? '-' + s.ties : ''}`;
+  const how = s.perfect ? 'a perfect season' : s.champ ? 'Super Bowl champs' : lost ? `out in the ${lost.round}` : 'missed the playoffs';
+  const coins = sea ? Math.round(s.reward / 2) : undefined, rec = { ...s, ...(sea ? { coins } : {}) };
+  ut.seasons = [rec, ...ut.seasons.filter(x => x.at !== s.at)].slice(0, 20);
+  out.season = rec;
+  if (sea) { ctx.earn(coins); out.xp = addXp(p, ut, UT.seasonPlan(ut.n).xp.run + Math.round(s.reward / 4), out.unlocked); return; }
+  if (s.champ) ut.titles++;
+  profiles.credit(p, s.reward, `Ultimate Team season: ${recStr}, ${how}`, { boost: true });
+  profiles.award(p, 'ut_season', out.unlocked);
+  if (s.champ) profiles.award(p, 'ut_ring', out.unlocked);
+  if (s.perfect) profiles.award(p, 'ut_perfect', out.unlocked);
+}
 // a finished bot game (moments: a 🎮 live game's calls, which pays UT.LIVE.mult × and gives that much XP)
 function settleBot(p, ut, ctx, level, home, away, seed, sim, moments, out) {
   const B = UT.BOTS[level], won = sim.winner === 'home', mult = moments ? UT.LIVE.mult : 1;
-  if (ut.bot.day !== today()) { ut.bot.day = today(); ut.bot.pts = 0; ut.bot.wins = 0; }
+  if (ut.bot.day !== today()) { ut.bot.day = today(); ut.bot.pts = 0; ut.bot.wins = 0; ut.bot.losses = 0; }
   let reward = 0, capped = 0;
   const rec = (ut.bot.rec[level] ||= { w: 0, l: 0 }); rec[won ? 'w' : 'l']++;
-  // from Season 2, only the first BOT_CAP bot wins of a day pay coins (XP always counts)
-  const cap = ctx.mode === 'season' ? UT.seasonPlan(ut.n).botCap : null;
+  // from Season 2, only the first BOT_CAP bot wins (and, for XP, losses) of a day pay
+  const plan = ctx.mode === 'season' ? UT.seasonPlan(ut.n) : null, cap = plan?.botCap;
+  if (!won) ut.bot.losses = (ut.bot.losses || 0) + 1;
   if (won) {
     ut.bot.wins = (ut.bot.wins || 0) + 1;
     if (!cap || ut.bot.wins <= cap) { reward = ctx.earn(UT.botPay(home.cards, level) * mult, `Ultimate Team${moments ? ' 🎮' : ''}: beat the ${B.name} bot ${sim.hs}-${sim.as}`, { boost: true }); ut.bot.pts += reward; }
     else capped = cap;
   }
-  if (ctx.mode === 'season') out.xp = addXp(p, ut, (won ? UT.SEASON.xp.botWin : UT.SEASON.xp.botLoss) * mult, out.unlocked);
+  if (plan) { if (!cap || (won ? ut.bot.wins : ut.bot.losses) <= cap) out.xp = addXp(p, ut, (won ? plan.xp.botWin : plan.xp.botLoss) * mult, out.unlocked); }
   else if (won && level === 'hard') profiles.award(p, 'ut_bot_hard', out.unlocked);
   out.game = { gid: null, at: new Date().toISOString(), seed, home, away, ...sim, bot: level, reward, ...(capped ? { capped } : {}), ...(moments ? { live: true, moments } : {}), ...(ctx.mode === 'season' ? { seasonal: ut.n } : {}) };
 }
-// 🔎 the current moment's hidden bot call and the pre-snap read of it (set once, so a refresh shows the same read)
-function prepMoment(L) { const m = L.moments[L.i]; if (m?.kind && !m.bot) Object.assign(m, UT.liveRead(m.kind, L.home.cards)); }
-// 🎮 a live game so far: the scoring plays before the current moment (never the ones after it), the moment and its calls
+const newLive = (level, home, away, seed) => prepMoment({ v: 2, level, seed, at: new Date().toISOString(), home, away, moments: UT.liveMoments(seed), i: 0, done: [], extras: [] });
+// a live game so far (bot or player): the scoring before the current moment, never after it
 const liveSim = L => UT.simGame(L.home, L.away, L.seed, { live: { scale: UT.LIVE.scale, extras: L.extras } });
 const before = (p, m) => p.q < m.q || (p.q === m.q && p.t > m.t);
 function scoreAt(L, m) { const shown = liveSim(L).log.filter(p => before(p, m)), x = shown[shown.length - 1] || { h: 0, a: 0 }; return { h: x.h, a: x.a, diff: x.h - x.a, shown }; }
-function livePublic(L) {
-  const m = L.moments[L.i], s = scoreAt(L, m), M = UT.MOMENTS[m.kind];
-  const info = x => ({ name: x.name, team: x.team, abbr: x.abbr, ovr: x.ovr });
-  return { level: L.level, at: L.at, home: info(L.home), away: info(L.away), cards: { home: L.home.cards, away: L.away.cards }, plan: L.home.tactics,
-    plays: s.shown.map(({ team, text, when, h, a, note }) => ({ team, text, when, h, a, note: note === '🎮' ? '🎮' : undefined })), h: s.h, a: s.a,
-    moment: { i: L.i, n: L.moments.length, q: m.q, t: m.t, kind: m.kind, side: M.side, name: M.name, text: M.text, calls: UT.callsFor(m.kind),
-      read: m.read ? { look: UT.LOOKS[m.read], odds: Math.round(100 * UT.readOdds(m.kind, L.home.cards)), by: L.home.cards[M.side === 'off' ? 'QB' : 'LB']?.n || 'your backup' } : null }, done: L.done };
+const team = (L, k) => ({ cards: L[k].cards, abbr: L[k].abbr, team: k }), other = k => (k === 'home' ? 'away' : 'home');
+// a bot game's next moment: who has the ball (the last one), the bot's hidden call and your 🔎 read of it (set once, so a refresh shows the same)
+function prepMoment(L) {
+  const m = L.moments[L.i]; if (!m) return L;
+  if (!m.off) m.off = UT.lastBall(scoreAt(L, m).diff);
+  if (!m.bot) { const mine = m.off === 'home', menu = mine ? m.dc : m.oc; m.bot = UT.botCall(menu, L.away.cards); m.read = UT.liveRead(m.bot, menu, mine, L.home.cards); }
+  return L;
 }
-const summaryOf = g => ({ gid: g.gid, at: g.at, hs: g.hs, as: g.as, ot: g.ot, winner: g.winner, ...(g.balanced ? { balanced: true } : {}), ...(g.competitive ? { competitive: true } : {}), ...(g.seasonal ? { seasonal: g.seasonal } : {}),
+// both calls are in: what happens
+function playMoment(L, o, d) {
+  const m = L.moments[L.i], r = UT.liveResolve(m, o, d, team(L, m.off), team(L, other(m.off)));
+  L.extras.push(...r.extras);
+  L.done.push({ kind: m.kind, q: m.q, t: m.t, ball: m.off, off: r.off, def: r.def, ok: r.ok, odds: r.odds, tier: r.tier, vs: r.vs, text: r.text, perks: r.perks, ...(m.read ? { read: m.read, readOk: m.read === (m.off === reader(L, m) ? r.def : r.off), reader: reader(L, m) } : {}) });
+  L.i++;
+}
+const reader = (L, m) => (L.level ? 'home' : other(m.first));
+// a finished moment from one team's side: good for them or not, and their chance
+const LEAD = { mine: { great: '💥 Big play!', good: '✅ It works.', bad: '🛑 Stopped.', dis: '💀 Disaster.' }, theirs: { great: '💥 They break a big one.', good: '❌ Their play works.', bad: '✅ You stop them.', dis: '🎉 You blow it up!' } };
+const seenBy = (d, k) => ({ ...d, text: `${LEAD[d.ball === k ? 'mine' : 'theirs'][d.tier] || ''} ${d.text}`.trim(), good: d.ok === null ? null : (d.ball === k) === d.ok, odds: d.odds == null ? null : d.ball === k ? d.odds : 100 - d.odds, mine: d.ball === k, ...(d.reader && d.reader !== k ? { read: undefined, readOk: undefined } : {}) });
+function momentView(L, k) {
+  const m = L.moments[L.i], s = scoreAt(L, m), M = UT.MOMENTS[m.kind], off = m.off === k, info = x => ({ name: x.name, team: x.team, abbr: x.abbr, ovr: x.ovr });
+  return { me: k, home: info(L.home), away: info(L.away), cards: { home: L.home.cards, away: L.away.cards },
+    plays: s.shown.map(({ team, text, when, h, a, note }) => ({ team, text, when, h, a, note: note === '🎮' ? '🎮' : undefined })), h: s.h, a: s.a, done: L.done.map(d => seenBy(d, k)),
+    moment: { i: L.i, n: L.moments.length, q: m.q, t: m.t, kind: m.kind, side: off ? 'off' : 'def', name: M.name, text: off ? M.text : M.dtext, calls: UT.callsFor(m, off), opp: off ? m.dc : m.oc,
+      read: m.read && reader(L, m) === k ? { call: UT.CALLS[m.read] ? m.read : null, look: UT.LOOKS[m.read] || 'The kicking team is coming on', odds: Math.round(100 * UT.readOdds(off, L[k].cards)), by: L[k].cards[off ? 'QB' : 'LB']?.n || 'your backup' } : null } };
+}
+const livePublic = L => ({ ...momentView(L, 'home'), level: L.level, at: L.at, sb: !!L.sb });
+
+// ---------- 🎮 live games against players (livegames.json) ----------
+// wait: the challenger is in, the host has PVP_READY to say they're there. play: each call has PVP_TURN; a call that doesn't
+// come is picked at random, and after 3 in a row that player's calls come right away. The game always finishes.
+const PVP_READY = 3 * 60e3, PVP_TURN = 75e3;
+const inGame = (g, pid) => (g.home.pid === pid || g.away.pid === pid) && !(g.left || []).includes(pid);
+const pvpBusy = pid => Object.values(readJson(PVP, {})).some(g => g.status !== 'done' && inGame(g, pid));
+function savePvp(fn) { const all = readJson(PVP, {}); fn(all); writeJson(PVP, all); }
+// the challenger backed out: the host's team goes back on the queue
+function requeue(G) { const { tactics, ...h } = G.home; writeJson(QUEUE, [...readJson(QUEUE, []), { qid: uid(), ...h, tactics }]); }
+// play every moment whose calls are in (or overdue)
+function runPvp(G, p, out) {
+  while (G.status === 'play') {
+    const m = G.moments[G.i], second = other(m.first), turn = !G.picks[m.first] ? m.first : !G.picks[second] ? second : null;
+    // the first call is in: the other side gets its read
+    if (G.picks[m.first] && !m.read) m.read = UT.liveRead(G.picks[m.first], m.first === m.off ? m.oc : m.dc, second === m.off, G[second].cards);
+    if (turn) {
+      if (G.misses[turn] < 3 && Date.now() < G.by) return;
+      const menu = m.off === turn ? m.oc : m.dc; G.picks[turn] = menu[Math.floor(Math.random() * menu.length)]; G.misses[turn]++; G.by = Date.now() + PVP_TURN;
+    }
+    if (!G.picks.home || !G.picks.away) continue;
+    playMoment(G, G.picks[m.off], G.picks[other(m.off)]);
+    G.picks = {}; G.by = Date.now() + PVP_TURN;
+    if (G.i < G.moments.length) continue;
+    const sim = UT.simGame(G.home, G.away, G.seed, { live: { scale: UT.LIVE.scale, extras: G.extras, final: true } });
+    const game = settlePvp({ gid: uid() + uid(), at: new Date().toISOString(), seed: G.seed, home: G.home, away: G.away, ...sim, live: true, moments: G.done, ...(G.balanced ? { balanced: true } : {}), ...(G.competitive ? { competitive: true } : {}), ...(G.seasonal ? { seasonal: G.seasonal } : {}) }, p, out);
+    Object.assign(G, { status: 'done', gid: game.gid, ended: Date.now(), xp: game.xps });
+  }
+}
+// games nobody is moving along: hosts who never showed up, overdue calls, results nobody came back for, seasons that ended
+function tickPvp() {
+  const all = readJson(PVP, {}), now = Date.now(), cur = seasonNow(); let changed = false;
+  for (const G of Object.values(all)) {
+    if ((G.seasonal && G.seasonal !== cur && G.status !== 'done') || (G.status === 'wait' && now > G.by) || (G.status === 'done' && now - G.ended > 864e5)) { delete all[G.id]; changed = true; }
+    else if (G.status === 'play' && now >= G.by) { runPvp(G, null, { unlocked: [] }); changed = true; }
+  }
+  if (changed) writeJson(PVP, all);
+}
+// a player's live game as they see it: never the other team's call before both are in
+function pvpOf(pid) {
+  const G = Object.values(readJson(PVP, {})).find(g => inGame(g, pid)); if (!G) return null;
+  const k = G.home.pid === pid ? 'home' : 'away', base = { id: G.id, status: G.status, seasonal: G.seasonal, me: k, opp: { name: G[other(k)].name, team: G[other(k)].team, ovr: G[other(k)].ovr }, left: Math.max(0, G.by - Date.now()) };
+  if (G.status === 'wait') return base;
+  if (G.status === 'done') return { ...base, gid: G.gid, xp: G.xp?.[k] || null, result: seenBy(G.done[G.done.length - 1], k) };
+  const m = G.moments[G.i], second = other(m.first), turn = !G.picks[m.first] ? m.first : second;
+  return { ...base, ...momentView(G, k), id: G.id, status: 'play', seasonal: G.seasonal, left: base.left, yourTurn: turn === k, first: m.first === k, picked: G.picks[k] || null, away3: G.misses[other(k)] >= 3 };
+}
+// a game between players is over, simmed or live: records, points (or coins and XP), cards, 🏆 for both. me: the profile in hand
+// (saved by the caller); the other one (or both) is loaded and saved here. Live games pay double, like competitive ones.
+function settlePvp(game, me, out) {
+  const { home, away, seasonal } = game, gp = seasonal ? seaPools(seasonal) : pools(); // (a seasonal game's cards follow the season's rules)
+  // 🎁 a card for each side (better odds for the winner); the host's shows up in the replay. Seasonal games give seasonal cards.
+  const reward = { home: { u: uid(), ...UT.gameCard(gp, game.winner === 'home') }, away: { u: uid(), ...UT.gameCard(gp, game.winner === 'away') } }, mult = game.live ? UT.LIVE.mult : 1, xps = {};
+  game.reward = reward;
+  writeJson(path.join(GDIR, game.gid + '.json'), game);
+  writeJson(GAMES, [summaryOf(game), ...readJson(GAMES, [])].slice(0, KEEP_GAMES));
+  for (const mine of ['home', 'away']) {
+    const pid = game[mine].pid, pr = me?.id === pid ? me : profiles.load(pid), list = pr === me ? out.unlocked : [], won = game.winner === mine, them = mine === 'home' ? away : home;
+    if (!pr) continue;
+    utOf(pr);
+    const us = mine === 'home' ? game.hs : game.as, opp = mine === 'home' ? game.as : game.hs;
+    if (seasonal) {
+      const sea = seaOf(pr);
+      sea.rec[won ? 'w' : 'l']++; sea.rec.pf = (sea.rec.pf || 0) + us; sea.rec.pa = (sea.rec.pa || 0) + opp;
+      sea.coins += (won ? UT.SEASON.win : UT.SEASON.loss) * mult;
+      xps[mine] = addXp(pr, sea, (won ? UT.SEASON.xp.win : UT.SEASON.xp.loss) * mult, list);
+      sea.cards.push(reward[mine]);
+    } else {
+      const rec = pr.ut.rec; rec[won ? 'w' : 'l']++; rec.pf = (rec.pf || 0) + us; rec.pa = (rec.pa || 0) + opp;
+      profiles.credit(pr, (won ? UT.REWARD.win : UT.REWARD.loss) * Math.max(mult, game.competitive ? UT.COMP.mult : 1), `Ultimate Team${game.live ? ' 🎮' : game.competitive ? ' ⚔' : ''}: ${won ? 'beat' : 'lost to'} ${them.team} ${Math.max(us, opp)}-${Math.min(us, opp)}`, { boost: true });
+      if (won) {
+        pr.counters.ut_wins = (pr.counters.ut_wins || 0) + 1;
+        profiles.award(pr, 'ut_win', list);
+        if (opp === 0) profiles.award(pr, 'ut_shutout', list);
+        if (game.comeback >= 14) profiles.award(pr, 'ut_comeback', list);
+      }
+      profiles.checkGoals(pr, list);
+      addCards(pr, [reward[mine]], 'Game reward', list);
+    }
+    if (mine === 'home' && !game.live) { const hu = seasonal ? seaOf(pr) : pr.ut; hu.unseen = [game.gid, ...hu.unseen].slice(0, 20); }
+    if (pr === me) { if (xps[mine]) out.xp = xps[mine]; } else profiles.save(pr);
+  }
+  return { ...game, xps };
+}
+const summaryOf = g => ({ gid: g.gid, at: g.at, hs: g.hs, as: g.as, ot: g.ot, winner: g.winner, ...(g.balanced ? { balanced: true } : {}), ...(g.competitive ? { competitive: true } : {}), ...(g.live ? { live: true } : {}), ...(g.seasonal ? { seasonal: g.seasonal } : {}),
   home: { pid: g.home.pid, name: g.home.name, team: g.home.team, abbr: g.home.abbr, ovr: g.home.ovr },
   away: { pid: g.away.pid, name: g.away.name, team: g.away.team, abbr: g.away.abbr, ovr: g.away.ovr } });
 
@@ -684,13 +803,15 @@ const summaryOf = g => ({ gid: g.gid, at: g.at, hs: g.hs, as: g.as, ot: g.ot, wi
 //                                       queue {cancel?, tactics, balanced?, competitive?} · challenge {qid, tactics} · seen {gid} · bot {level, tactics}
 //                                       season {team} · teampack {id} · collect {id}        (tactics = { off, def, tempo }, see UT.TACTICS)
 //                                       bot {level, tactics, live: true} starts a 🎮 live game · live {call} | live {sim: true} plays it
+//                                       🎮 pvp {act: ready | decline | call {call, i} | auto | leave}: a live game against a player (queue {live: true} starts one)
 //                                       🏪 list {uid, price} · unlist {id} · buy {id}    🤝 trade {to, uid, pts?} · tradeact {id, act, uids?, pts?}
 //                                       Every action takes mode: 'season' to act on this season's cards instead.
 function handle(req, url, body) {
-  finalizeSeasons();
+  finalizeSeasons(); tickPvp();
   const [, , , a, b] = url.split('/'); // '', 'api', 'ut', a, b
   if (req.method === 'GET') {
     if (a === 'user') return { user: userCard(b) }; // the hover popup on a player's name
+    if (a === 'pvp') return { pvp: pvpOf(b) }; // a live game, checked every couple of seconds while it's on
     if (a === 'art') return { logos: (pools(), LOGOS), colors: COLORS }; // the cards' team logos and colors (the profile pages)
     if (a === 'game') { const g = /^[a-z0-9]{1,32}$/.test(b) && readJson(path.join(GDIR, b + '.json'), null); if (!g) throw new Error('No such game.'); return { game: g }; }
     const q = new URL(req.url, 'http://x').searchParams, mode = q.get('mode') === 'season' ? 'season' : 'main', lite = q.has('lite'), cur = seasonNow();
@@ -724,7 +845,7 @@ function handle(req, url, body) {
   }
   if (req.method === 'POST' && a && ACTIONS[b]) {
     const p = need(a), out = { unlocked: [] }, mode = body?.mode === 'season' ? 'season' : 'main';
-    const ctx = b === 'team' ? null : ctxOf(p, mode);
+    const ctx = b === 'team' || b === 'pvp' ? null : ctxOf(p, mode);
     ACTIONS[b](p, body || {}, out, ctx);
     profiles.save(p);
     return { ...out, me: state(p, mode) };

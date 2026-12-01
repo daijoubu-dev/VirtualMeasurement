@@ -66,7 +66,9 @@ const summary = p => ({ id: p.id, name: p.name, created: p.created, balance: p.b
 const bannerOf = p => { const b = LOOK.banner(p.showcase?.banner); return b.ok(p, earnedOf(p)) ? b.key : 'night'; };
 const avatarOf = p => { const c = (p.ut?.cards || []).find(x => x.u === p.showcase?.avatar); return LOOK.avatarOk(c) ? { n: c.n, g: c.g, t: c.t, s: c.s, gr: c.gr, h: c.h, k: c.k, legend: c.legend } : null; };
 // a profile as the pages see it: everything but the PIN hash and sign-in tokens
-const visible = p => { const { pin, tokens, ...rest } = p; return { ...rest, prefs: p.prefs || {} }; };
+// (a 🎮 live game in progress holds the bot's hidden calls, so it stays on the server too)
+const noLive = x => { if (!x?.live) return x; const { live, ...rest } = x; return rest; };
+const visible = p => { const { pin, tokens, ...rest } = p; return { ...rest, ...(p.ut ? { ut: noLive(p.ut) } : {}), ...(p.sea ? { sea: noLive(p.sea) } : {}), prefs: p.prefs || {} }; };
 
 // ---------- 🔑 PINs and sign-in tokens ----------
 // exactly 5 characters: 4 digits and 1 letter, in any order (case doesn't matter)

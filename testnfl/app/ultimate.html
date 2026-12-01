@@ -204,6 +204,9 @@
   .mres { max-width: 760px; margin: 12px auto 0; border-radius: 10px; padding: 10px 14px; border: 1px solid var(--border); text-align: center; animation: fadein .4s ease; }
   .mres .t { font-weight: 800; font-size: 15px; } .mres .s { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
   .mres.good { border-color: #16a34a; background: color-mix(in srgb, #16a34a 12%, transparent); } .mres.bad { border-color: #dc2626; background: color-mix(in srgb, #dc2626 10%, transparent); }
+  .callb .pc { font-size: 11.5px; color: var(--gold); font-weight: 700; } .callb.sel { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); opacity: 1 !important; }
+  .waiting { text-align: center; padding: 16px; font-weight: 700; } .waiting .s { font-size: 13px; color: var(--muted); font-weight: 500; margin-top: 4px; } .tleft { font-variant-numeric: tabular-nums; }
+  .pvpbar { position: sticky; top: 0; z-index: 30; }
   .recap { max-width: 760px; margin: 12px auto 0; font-size: 13px; } .recap div { padding: 3px 0; border-top: 1px solid var(--border); }
   .mread { margin: -4px 0 10px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); font-size: 13.5px; }
   /* 🤝 trades and 🏪 the market */
@@ -234,6 +237,7 @@
   <div class="panel" id="hero"></div>
   <div class="tabs"><div class="seg" id="tabs"><button data-t="sea">🗓️ Season</button><button data-t="play" class="on">⚔ Play</button><button data-t="bots">🤖 Bots</button><button data-t="season">📅 Schedule</button><button data-t="lineup">🃏 Lineup</button><button data-t="packs">📦 Packs</button><button data-t="cols">🏆 Collections</button><button data-t="coll">🗂 Cards</button><button data-t="market">🤝 Market</button><button data-t="leaders">🏅 Leaders</button></div></div>
 
+  <div id="pvpbar" class="pvpbar"></div>
   <div class="panel" id="game" hidden></div>
   <section id="t-play">
     <div id="unseen"></div>
@@ -316,7 +320,7 @@ function shown(me) {
   let { w, l } = me.rec, balance = me.balance;
   for (const id of me.unseen || []) {
     const g = S.games.find(x => x.gid === id); if (!g) continue;
-    const m = g.competitive ? UT.COMP.mult : 1, won = g[g.winner].pid === VM.profile();
+    const m = g.live ? UT.LIVE.mult : g.competitive ? UT.COMP.mult : 1, won = g[g.winner].pid === VM.profile();
     if (won) { w--; balance -= SEA() ? UT.SEASON.win : UT.REWARD.win * m; } else { l--; balance -= SEA() ? UT.SEASON.loss : UT.REWARD.loss * m; }
   }
   return { w: Math.max(0, w), l: Math.max(0, l), balance };
@@ -329,6 +333,7 @@ const isFull = me => (me.compOnly ? !me.compErr : UT.REQUIRED.every(([s]) => me.
 const compCards = me => Object.fromEntries(Object.entries(me.comp || {}).map(([s, u]) => [s, me.cards.find(c => c.u === u)]).filter(([, c]) => c));
 const heldIds = me => new Set([...Object.values(me.lineup), ...Object.values(me.comp || {})]); // cards in either lineup
 const COMP_BADGE = '<span class="balbadge comp" data-tip="<b>⚔ Competitive</b>Competitive lineups: the eleven players within a rarity budget, no coach or stadium. Double points for both teams.">⚔ Competitive</span>';
+const LIVE_BADGE = '<span class="balbadge comp" data-tip="<b>🎮 Live</b>Both players make the calls. Double rewards.">🎮 Live</span>';
 let LMODE = 'main'; // which lineup the Lineup tab shows
 const daysLeft = t => { const h = (t - Date.now()) / 36e5; return h < 24 ? `${Math.max(1, Math.round(h))}h` : `${Math.round(h / 24)}d`; };
 function drawModebar() {
@@ -407,15 +412,16 @@ function drawLineup() {
 function lineupStats(C, R) {
   const mult = UT.coachMult(C.HC?.gr ?? UT.NO_COACH);
   const block = (side, FIT) => {
-    const rows = Object.keys(FIT).map(k => { const g = UT.planGr(C, k, FIT[k]); return { k, g, pts: (g - 65) * 0.06 }; }), best = rows.reduce((a, b) => (b.g > a.g ? b : a));
+    const rows = Object.keys(FIT).map(k => { const f = UT.fitOf(C, k, FIT[k]); return { k, g: f.g, st: f.st, pts: UT.planFit(C, k) }; }), best = rows.reduce((a, b) => (b.pts > a.pts ? b : a));
     return rows.map(x => { const T = UT.TACTICS[side][x.k];
-      return `<div class="r ${x === best ? 'best' : ''}" data-tip="<b>${esc(T.name)}</b>Your ${esc(FIT[x.k].join(', '))} average ${x.g.toFixed(0)} for this plan (grades plus their styles): ${x.pts >= 0 ? '+' : '−'}${Math.abs(x.pts).toFixed(1)} points a game from fit, before the matchup.">
-        <span>${T.icon} ${esc(T.name)}${x === best ? ' ⭐' : ''}</span><div class="bar"><div style="width:${Math.max(3, Math.min(100, x.g))}%"></div></div><b>${x.pts >= 0 ? '+' : '−'}${Math.abs(x.pts).toFixed(1)}</b></div>`; }).join('');
+      return `<div class="r ${x === best ? 'best' : ''}" data-tip="<b>${esc(T.name)}</b>Your ${esc(Object.entries(FIT[x.k]).map(([s, w]) => `${s} ${Math.round(100 * w)}%`).join(', '))}: grade ${x.g.toFixed(0)}, style ${x.st >= 0 ? '+' : '−'}${Math.abs(x.st).toFixed(0)}. ${x.pts >= 0 ? '+' : '−'}${Math.abs(x.pts).toFixed(1)} points a game from fit, before the matchup.">
+        <span>${T.icon} ${esc(T.name)}${x === best ? ' ⭐' : ''}</span><div class="bar"><div style="width:${Math.max(3, Math.min(100, 50 + x.pts * 7))}%"></div></div><b>${x.pts >= 0 ? '+' : '−'}${Math.abs(x.pts).toFixed(1)}</b></div>`; }).join('');
   };
   return `<div class="lstats"><h3>📊 Ratings</h3>
     <div class="kv"><span>Overall</span><b>${R.ovr}</b></div><div class="kv"><span>🏈 Offense</span><b>${Math.round(R.o)}</b></div><div class="kv"><span>🛡️ Defense</span><b>${Math.round(R.d)}</b></div>
     <div class="kv"><span>Points for / against</span><b>${R.ppg.toFixed(1)} / ${R.pa.toFixed(1)}</b></div><div class="kv"><span>🧢 Coach edges</span><b>×${mult.toFixed(2)}</b></div><div class="kv"><span>🏟️ Home field</span><b>+${R.hfa.toFixed(1)}</b></div>
     <h3>🏈 Offense plans</h3>${block('off', UT.OFF_FIT)}<h3>🛡️ Defense plans</h3>${block('def', UT.DEF_FIT)}
+    ${(() => { const ps = Object.values(C).map(c => [c, UT.perkOf(c)]).filter(x => x[1]); return ps.length ? `<h3>✨ Perks</h3>${ps.map(([c, p]) => `<div data-tip="<b>${p.icon} ${esc(p.name)} · ${esc(c.n)}</b>${esc(p.desc)}">${p.icon} ${esc(p.name)} <span class="muted" style="font-size:11.5px">${esc(c.n)}</span></div>`).join('')}` : ''; })()}
     <div class="muted" style="font-size:11.5px;margin-top:8px">⭐ = what your cards suit best. Points a game from fit; the matchup against their plan comes on top. Live calls use the same fits.</div></div>`;
 }
 function openPicker(slot) {
@@ -596,17 +602,17 @@ function drawPlay() {
   const canPlay = q => (q.competitive ? !me.compErr : isFull(me));
   const tipOf = q => esc(`<b>${esc(q.team)} · OVR ${q.ovr}</b>` + q.lineup.map(([s, n, gr]) => `${s} ${esc(n)} (${gr})`).join('<br>'));
   $('queue').innerHTML = `<div class="queuebox">${!me ? '<span class="muted">Sign in to queue up a team.</span>'
-      : mine ? `<button class="btn" id="unqueue">✕ Take my team off the queue</button><div class="s">${mine.competitive ? `${COMP_BADGE} ` : ''}${mine.balanced ? `${BAL_BADGE} ` : ''}Your team is waiting for a challenger (queued ${ago(mine.at)}). You'll get a replay when someone plays it.</div>`
+      : mine ? `<button class="btn" id="unqueue">✕ Take my team off the queue</button><div class="s">${mine.competitive ? `${COMP_BADGE} ` : ''}${mine.balanced ? `${BAL_BADGE} ` : ''}${mine.live ? `${LIVE_BADGE} ` : ''}Your team is waiting for a challenger (queued ${ago(mine.at)}). ${mine.live ? 'Keep this page open: you have 3 minutes to get ready when someone comes.' : "You'll get a replay when someone plays it."}</div>`
       : `<button class="btn go" id="enqueue" ${isFull(me) || (!SEA() && !me.compErr) ? '' : 'disabled'}>📣 Queue up my team</button>
         ${SEA() ? '' : `<label class="balchk" data-tip="<b>⚔ Competitive game</b>Plays your competitive lineup (the 🃏 Lineup tab), against the challenger's. Double points for both teams. Your team is marked ⚔ on the queue."><input type="checkbox" id="competitive" ${me.competitive ? 'checked' : ''} ${me.compErr ? 'disabled' : ''}> ⚔ Competitive (double points)${me.compErr ? ` <span class="muted">· set up your competitive lineup first</span>` : ''}</label>`}
-        <label class="balchk" data-tip="<b>⚖️ Balanced game</b>No game plans for either side: you skip the plan screen, and so does whoever challenges you. Your team is marked ⚖️ on the queue."><input type="checkbox" id="balanced" ${me.balanced ? 'checked' : ''}> ⚖️ Balanced game (no game plans)</label><div class="s">${isFull(me) ? 'Anyone can challenge it. You host (home field), and the game is played the moment they accept.' : 'Fill every spot in your lineup first.'}</div>`}</div>
-    ${others.length ? others.map(q => `<div class="row" data-tip="${tipOf(q)}"><div><div class="t">${sideName(q)}</div><div class="s">${q.competitive ? `${COMP_BADGE} · ` : ''}${q.balanced ? `${BAL_BADGE} · ` : ''}<a href="profiles.html?id=${encodeURIComponent(q.pid)}" data-vmuser="${esc(q.pid)}" style="color:inherit">${esc(q.name)}</a> · OVR ${q.ovr} · queued ${ago(q.at)}</div></div>
-      <div class="acts">${me && !canPlay(q) && q.competitive ? '<span class="muted" style="font-size:12px">Needs a competitive lineup</span>' : ''}${me && canPlay(q) ? `<span class="odd" data-tip="<b>Your chances</b>From both lineups' ratings, on the road.">${Math.round(100 * odds(q))}%</span><button class="btn go sm" data-ch="${q.qid}" data-bal="${q.balanced ? 1 : ''}">⚔ Challenge</button>` : ''}</div></div>`).join('')
+        <label class="balchk" data-tip="<b>⚖️ Balanced game</b>No game plans for either side: you skip the plan screen, and so does whoever challenges you. Your team is marked ⚖️ on the queue."><input type="checkbox" id="balanced" ${me.balanced ? 'checked' : ''}> ⚖️ Balanced game (no game plans)</label>${me.livePvp ? `<label class="balchk" data-tip="<b>🎮 Live game</b>You both make the calls at 8 key moments, four with the ball each. You have to be here: when someone challenges, you get 3 minutes to say you're ready, then 75 seconds a call. Double rewards."><input type="checkbox" id="liveq"> 🎮 Live (you both make the calls · double rewards)</label>` : ''}<div class="s">${isFull(me) ? 'Anyone can challenge it. You host (home field), and the game is played the moment they accept.' : 'Fill every spot in your lineup first.'}</div>`}</div>
+    ${others.length ? others.map(q => `<div class="row" data-tip="${tipOf(q)}"><div><div class="t">${sideName(q)}</div><div class="s">${q.competitive ? `${COMP_BADGE} · ` : ''}${q.balanced ? `${BAL_BADGE} · ` : ''}${q.live ? `${LIVE_BADGE} · ` : ''}<a href="profiles.html?id=${encodeURIComponent(q.pid)}" data-vmuser="${esc(q.pid)}" style="color:inherit">${esc(q.name)}</a> · OVR ${q.ovr} · queued ${ago(q.at)}</div></div>
+      <div class="acts">${me && !canPlay(q) && q.competitive ? '<span class="muted" style="font-size:12px">Needs a competitive lineup</span>' : ''}${me && canPlay(q) ? `<span class="odd" data-tip="<b>Your chances</b>From both lineups' ratings, on the road.">${Math.round(100 * odds(q))}%</span><button class="btn go sm" data-ch="${q.qid}" data-bal="${q.balanced ? 1 : ''}">${q.live ? '🎮 Play live' : '⚔ Challenge'}</button>` : ''}</div></div>`).join('')
       : '<p class="empty">No one else is queued right now.</p>'}<div class="err" id="qErr"></div>`;
   if ($('enqueue')) $('enqueue').onclick = async () => {
-    const balanced = $('balanced').checked, competitive = !!$('competitive')?.checked; // ⚖️ no game plans: skip the plan screen
+    const balanced = $('balanced').checked, competitive = !!$('competitive')?.checked, live = !!$('liveq')?.checked; // ⚖️ no game plans: skip the plan screen
     const tactics = balanced ? null : await pickPlan('Game plan for your queued team', '📣 Queue up'); if (!balanced && !tactics) return;
-    if (await act('queue', { tactics, balanced, competitive }, $('qErr'))) load();
+    if (await act('queue', { tactics, balanced, competitive, live }, $('qErr'))) load();
   };
   if ($('unqueue')) $('unqueue').onclick = async () => { if (await act('queue', { cancel: true }, $('qErr'))) load(); };
   $('queue').querySelectorAll('[data-ch]').forEach(b => (b.onclick = async () => {
@@ -614,6 +620,7 @@ function drawPlay() {
     const tactics = b.dataset.bal ? null : await pickPlan('Your game plan (theirs is secret too)', '⚔ Play the game'); if (!b.dataset.bal && !tactics) return;
     b.disabled = true;
     const r = await act('challenge', { qid: b.dataset.ch, tactics }, $('qErr'), true);
+    if (r && r.pvp) { apply(r); drawAll(); return pvpTick(); }
     if (r) { r.game.xp = r.xp; HOLD = r.game.gid; S.queue = S.queue.filter(q => q.qid !== b.dataset.ch); drawPlay(); showGame(r.game, true, () => { apply(r); load(); }); } else { b.disabled = false; load(); }
   }));
   // results
@@ -623,7 +630,7 @@ function drawPlay() {
     const res = mineG ? ((g[g.winner].pid === myId) ? '<b class="W">W</b> ' : '<b class="L">L</b> ') : '';
     const hide = (me?.unseen || []).includes(g.gid) || g.gid === HOLD; // don't spoil a game you haven't watched
     return `<div class="row res ${mineG ? 'mine' : ''}"><div><div class="t">${hide ? `${sideName(g.away)} @ ${sideName(g.home)}` : `${res}${esc(W.abbr)} <span class="sc">${Math.max(g.hs, g.as)}-${Math.min(g.hs, g.as)}</span> ${esc(L.abbr)}${g.ot ? ' (OT)' : ''}`}</div>
-      <div class="s">${g.competitive ? '⚔ · ' : ''}${g.balanced ? '⚖️ · ' : ''}${hide ? 'Not watched yet' : `${esc(W.team)} beat ${esc(L.team)}`} · ${ago(g.at)}</div></div>
+      <div class="s">${g.live ? '🎮 · ' : ''}${g.competitive ? '⚔ · ' : ''}${g.balanced ? '⚖️ · ' : ''}${hide ? 'Not watched yet' : `${esc(W.team)} beat ${esc(L.team)}`} · ${ago(g.at)}</div></div>
       <div class="acts"><button class="btn sm" data-watch="${g.gid}" title="Replay it live">▶</button>${hide ? '' : `<button class="btn sm" data-box="${g.gid}" title="Box score">📋</button>`}</div></div>`; }).join('')
     : '<p class="empty">No games yet. Queue up your team or challenge one.</p>';
   document.querySelectorAll('#t-play [data-watch]').forEach(b => (b.onclick = () => watch(b.dataset.watch, true)));
@@ -698,6 +705,7 @@ function edgesHtml(g) {
         : e.kind === 'stuffed' ? `❌ ${them}'s ${T('def', e.d)} shut down ${me}'s ${T('off', e.o)}`
         : e.kind === 'fitO' ? (e.pts > 0 ? `💪 ${me}'s cards suit ${T('off', e.o)}` : `😬 ${me}'s cards don't suit ${T('off', e.o)}`)
         : e.kind === 'fitD' ? (e.pts < 0 ? `💪 ${them}'s defenders suit the ${T('def', e.d)}` : `😬 ${them}'s defenders don't suit the ${T('def', e.d)}`)
+        : e.kind === 'perk' ? `✨ ${e.pts > 0 ? `${me}'s perks on offense` : `${them}'s perks on defense`}`
         : `⚡ ${me}'s ${T('tempo', e.t)} pairs with ${T('off', e.o)}`;
       rows.push(`<div>${text}<span class="pts">${pts}</span></div>`);
     }
@@ -708,14 +716,14 @@ function finalHtml(g) {
   const W = g[g.winner], L = g[g.winner === 'home' ? 'away' : 'home'], myId = VM.profile();
   const mine = g.home.pid === myId ? 'home' : g.away.pid === myId ? 'away' : null;
   const xp = g.xp ? ` · ✨ +${g.xp.xp} XP${g.xp.reached.length ? ` · 🎁 Milestone: ${g.xp.reached.map(esc).join(', ')}` : ''}` : '';
-  const you = (g.bot ? (g.winner === 'home' ? (g.capped ? `🎉 You beat the bot! (No coins: only ${g.capped} bot wins a day pay this season.)` : `🎉 You beat the bot! +${g.reward} ${g.seasonal ? 'coins' : 'points'}${g.live ? ' (🎮 live: double)' : ''}`) : `The bot wins this one. No ${g.seasonal ? 'coins' : 'points'} for a loss.`)
-    : mine && g.seasonal ? (g.winner === mine ? `🎉 You win! +${UT.SEASON.win} coins` : `Tough loss. +${UT.SEASON.loss} coins for playing`)
-    : mine ? (g.winner === mine ? `🎉 You win! +${UT.REWARD.win * (g.competitive ? UT.COMP.mult : 1)} points${g.competitive ? ' (⚔ double)' : ''}` : `Tough loss. +${UT.REWARD.loss * (g.competitive ? UT.COMP.mult : 1)} points for playing`) : '') + (mine || g.bot ? xp : '');
+  const you = (g.bot ? (g.winner === 'home' ? (g.capped ? `🎉 You beat the bot! (No coins or XP: your ${g.capped} paid bot wins for today are done.)` : g.sb ? '🏆 You won the Super Bowl!' : `🎉 You beat the bot! +${g.reward} ${g.seasonal ? 'coins' : 'points'}${g.live ? ' (🎮 live: double)' : ''}`) : g.sb ? 'You lost the Super Bowl.' : `The bot wins this one. No ${g.seasonal ? 'coins' : 'points'} for a loss.`)
+    : mine && g.seasonal ? (g.winner === mine ? `🎉 You win! +${UT.SEASON.win * (g.live ? UT.LIVE.mult : 1)} coins${g.live ? ' (🎮 live: double)' : ''}` : `Tough loss. +${UT.SEASON.loss * (g.live ? UT.LIVE.mult : 1)} coins for playing`)
+    : mine ? (g.winner === mine ? `🎉 You win! +${UT.REWARD.win * (g.live ? UT.LIVE.mult : g.competitive ? UT.COMP.mult : 1)} points${g.live ? ' (🎮 live: double)' : g.competitive ? ' (⚔ double)' : ''}` : `Tough loss. +${UT.REWARD.loss * (g.live ? UT.LIVE.mult : g.competitive ? UT.COMP.mult : 1)} points for playing`) : '') + (mine || g.bot ? xp : '');
   return `<div class="final"><div class="t">🏆 ${esc(W.team)} ${Math.max(g.hs, g.as)}, ${esc(L.team)} ${Math.min(g.hs, g.as)}${g.ot ? ' (OT)' : ''}</div>
     <div class="s">⭐ Player of the game: ${esc(g.mvp.name)} (${esc(g.mvp.line)})${g.comeback ? ` · came back from ${g.comeback} down` : ''}</div>
     ${you ? `<div class="s" style="margin-top:4px;font-weight:700;color:var(--text)">${you}</div>` : ''}</div>
     ${mine && g.reward?.[mine] ? `<div style="max-width:190px;margin:10px auto 0;text-align:left"><div class="boxh">🎁 Your card for playing</div>${cardHtml(g.reward[mine])}</div>` : ''}
-    ${g.moments ? `<div class="recap"><h3 class="boxh">🎮 Your calls</h3>${g.moments.map(x => `<div><b>Q${x.q} ${clock(x.t)} ${esc(UT.MOMENTS[x.kind].name)}</b> · ${x.vs ? `${esc(x.vs)} (${x.odds}%)` : 'Punted'}${x.read ? ` · 🔎 read ${x.readOk ? 'right' : 'wrong'}` : ''} · <span class="muted">${esc(x.text)}</span></div>`).join('')}</div>` : ''}
+    ${g.moments ? `<div class="recap"><h3 class="boxh">🎮 The calls</h3>${g.moments.map(x => `<div><b>Q${x.q} ${clock(x.t)} ${esc(UT.MOMENTS[x.kind]?.name || '')}</b>${x.ball ? ` · ${esc(g[x.ball].abbr)} ball` : ''}${x.vs ? ` · ${esc(x.vs)}${x.odds != null ? ` (${x.odds}%)` : ''}` : ''}${x.read !== undefined ? ` · 🔎 read ${x.readOk ? 'right' : 'wrong'}` : ''}${x.perks?.length ? ` · ${x.perks.map(p => `${p.icon} ${esc(p.who)}`).join(', ')}` : ''} · <span class="muted">${esc(x.text)}</span></div>`).join('')}</div>` : ''}
     ${edgesHtml(g)}`;
 }
 function boxHtml(g) {
@@ -745,14 +753,14 @@ function drawBots() {
   const L = me.live;
   const capTxt = me.bot.cap ? ` · ${Math.min(me.bot.winsToday, me.bot.cap)} of ${me.bot.cap} paid wins today` : '';
   $('bots').innerHTML = `<h2>🤖 Play a bot · ${today} bot ${unit()} today${capTxt}</h2>
-    ${L ? `<div class="banner"><span>🎮 Live game vs the <b>${esc(UT.BOTS[L.level].name)}</b> bot: ${esc(L.home.abbr)} ${L.h}, ${esc(L.away.abbr)} ${L.a} · moment ${L.moment.i + 1} of ${L.moment.n}</span><button class="btn go sm" id="resumeLive">▶ Resume</button></div>` : ''}
-    <div class="packs">${Object.entries(UT.BOTS).map(([k, B]) => { const r = me.bot.rec[k] || { w: 0, l: 0 };
+    ${L ? `<div class="banner"><span>🎮 Live: <b>${L.sb ? 'the Super Bowl' : `the ${esc(UT.BOTS[L.level].name)} bot`}</b>: ${esc(L.home.abbr)} ${L.h}, ${esc(L.away.abbr)} ${L.a} · moment ${L.moment.i + 1} of ${L.moment.n}</span><button class="btn go sm" id="resumeLive">▶ Resume</button></div>` : ''}
+    <div class="packs">${Object.entries(UT.BOTS).filter(([k]) => !me.bot.levels || me.bot.levels.includes(k)).map(([k, B]) => { const r = me.bot.rec[k] || { w: 0, l: 0 };
       return `<div class="pack"><div class="ic">🤖</div><div class="nm">${B.name}</div><div class="d">${B.team} · ${B.ovr[0] === B.ovr[1] ? B.ovr[0] : `${B.ovr[0]}–${B.ovr[1]}`} overall</div>
         <div class="pr">+${UT.botPay(C, k) * UT.LIVE.mult * (boost ? 2 : 1)} ${SEA() ? 'coins ' : ''}a win live${boost ? ' 🐣' : ''}</div><div class="d">+${UT.botPay(C, k) * (boost ? 2 : 1)} when simmed</div>
         <div class="d">Your chances ≈ ${isFull(me) ? Math.round(100 * UT.botOdds(C, k)) + '%' : '–'} · you're ${r.w}-${r.l} against it</div>
         <div class="bar2" style="margin:6px 0 0"><button class="btn go" data-live="${k}" ${isFull(me) && !L ? '' : 'disabled'} title="You call the plays at the key moments: double pay">🎮 Live</button><button class="btn" data-bot="${k}" ${isFull(me) ? '' : 'disabled'} title="Straight to the result">▶ Sim</button></div></div>`; }).join('')}</div>
     <div class="err" id="botErr"></div>
-    <p class="note">${isFull(me) ? '' : (me.compOnly ? `${esc(me.compErr)} ` : 'Fill every spot in your lineup first. ')}A new bot team is drawn every game, from real player-seasons near its overall. You host. 🎮 Live: the game stops at ${UT.LIVE.moments} key moments (red zone, 4th downs, goal-line stands, the two-minute drill) and you make the call against the bot's hidden one; live wins pay double. A win pays a flat amount by bot (Rookie 10, Easy 20, Medium 30, Hall of Famers 50), with no limit. Losses pay nothing${SEA() ? `, but every game earns XP (${UT.SEASON.xp.botWin} a win, ${UT.SEASON.xp.botLoss} a loss; games against players earn more)` : ''}. Bot games don't count toward your record or the ${SEA() ? 'season standings' : 'leaderboards'}.${me.bot.cap ? ` This season only your first ${me.bot.cap} bot wins a day pay coins (every game still earns XP).` : ''}</p>`;
+    <p class="note">${isFull(me) ? '' : (me.compOnly ? `${esc(me.compErr)} ` : 'Fill every spot in your lineup first. ')}A new bot team is drawn every game, from real player-seasons near its overall. You host. 🎮 Live: the game stops at ${UT.LIVE.moments} key moments (red zone, 4th downs, goal-line stands, the two-minute drill) and you make the call against the bot's hidden one; live wins pay double. A win pays a flat amount by bot (Rookie 10, Easy 20, Medium 30, Hall of Famers 50), with no limit. Losses pay nothing${SEA() ? `, but games earn XP (${(me.xpRules || UT.SEASON.xp).botWin} a win, ${(me.xpRules || UT.SEASON.xp).botLoss} a loss; double when live)` : ''}. Bot games don't count toward your record or the ${SEA() ? 'season standings' : 'leaderboards'}.${me.bot.cap ? ` This season your first ${me.bot.cap} bot wins a day pay coins and XP (and your first ${me.bot.cap} losses a little XP).` : ''}</p>`;
   if ($('resumeLive')) $('resumeLive').onclick = () => showLive(S.me.live);
   $('bots').querySelectorAll('[data-live]').forEach(b => (b.onclick = async () => {
     const tactics = await pickPlan(`Game plan vs the ${UT.BOTS[b.dataset.live].name} bot (🎮 live)`, '🎮 Kick off'); if (!tactics) return;
@@ -769,71 +777,121 @@ function drawBots() {
 
 // ---------- 🎮 a live game: the scoring so far, the moment and your calls ----------
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-let LIVE_SHOWN = 0; // scoring plays already on screen (new ones are revealed one at a time)
-const callInfo = (L, c) => { // what a call button says: beats / loses to, your cards' fit, and your chances against an unknown call
-  const m = L.moment, off = m.side === 'off', mine = L.cards.home, theirs = L.cards.away, T = UT.TACTICS[off ? 'off' : 'def'][c];
-  if (c === 'punt') return { icon: '🦵', name: 'Punt', p: null, sub: 'Play it safe: nobody scores.' };
-  const other = off ? UT.DEF_CALLS : UT.OFF_CALLS, v = x => (off ? UT.VS[c][x] : -UT.VS[x][c]);
-  const nm = x => UT.TACTICS[off ? 'def' : 'off'][x].icon;
-  const p = other.reduce((s, x) => s + (off ? UT.callOdds(m.kind, c, x, mine, theirs) : 1 - UT.callOdds(m.kind, x, c, theirs, mine)), 0) / other.length;
-  const fit = Math.round(UT.planGr(mine, c, off ? UT.OFF_FIT[c] : UT.DEF_FIT[c])); // (with each card's style for that call)
-  return { icon: T.icon, name: T.name, p, sub: `Beats ${other.filter(x => v(x) > 0).map(nm).join('') || '–'} · loses to ${other.filter(x => v(x) < 0).map(nm).join('') || '–'} · your fit ${fit}` };
+let LIVE_SHOWN = 0, LIVE_ID = null; // scoring plays already on screen (new ones are revealed one at a time), and of which game
+const SIDE2 = k => (k === 'home' ? 'away' : 'home');
+// what a call button says: its counters among what they can call, your fit, your chance (and if the 🔎 read is right), your perks on it
+const callInfo = (L, c) => {
+  if (c === 'punt') return { icon: '🦵', name: 'Punt', sub: 'Play it safe: nobody scores.' };
+  if (c === 'kick') return { icon: '🥅', name: 'Kick it', p: 0.5, sub: 'A 55-yard field goal.' };
+  const m = L.moment, off = m.side === 'off', mine = L.cards[L.me], theirs = L.cards[SIDE2(L.me)], K = UT.CALLS[c], offHome = off === (L.me === 'home'), opp = m.opp.filter(x => UT.CALLS[x]);
+  const odds = x => (off ? UT.callOdds(m.kind, c, x, mine, theirs, offHome) : 1 - UT.callOdds(m.kind, x, c, theirs, mine, offHome)), v = x => (off ? UT.LVS[c][x] : -UT.LVS[x][c]);
+  const ic = l => l.map(x => UT.CALLS[x].icon).join('') || '–', f = UT.callFit(mine, c);
+  const pk = UT.livePerks({ kind: m.kind, o: off ? c : opp[0], d: off ? opp[0] : c, offHome }, off ? mine : theirs, off ? theirs : mine).list.filter(x => x.off === off);
+  return { icon: K.icon, name: K.name, p: opp.reduce((s, x) => s + odds(x), 0) / opp.length, r: m.read?.call ? odds(m.read.call) : null, lo: Math.min(...opp.map(odds)), hi: Math.max(...opp.map(odds)), perks: pk,
+    sub: `Beats ${ic(opp.filter(x => v(x) >= 1))} · loses to ${ic(opp.filter(x => v(x) <= -1))} · grade ${Math.round(f.g)}, style ${f.st >= 0 ? '+' : '−'}${Math.abs(Math.round(f.st))}` };
 };
 function showLive(L, res = null) {
   finishUp(); HOLD = 'live';
-  const el = $('game'), m = L.moment;
+  const el = $('game'), m = L.moment, pvp = !!L.id, gid = L.id || L.at;
   el.hidden = false;
-  const fresh = !res; if (fresh) LIVE_SHOWN = 0;
-  const tm = (k, cls) => `<div class="tm ${cls}"><div class="who"><div class="ab">${esc(L[k].abbr)}</div><div class="nm">${esc(L[k].team)} · OVR ${L[k].ovr}</div></div><span class="pts" id="s-${k}">0</span></div>`;
-  el.innerHTML = `<div class="live-h">🎮 Live vs the ${esc(UT.BOTS[L.level].name)} bot · moment ${m.i + 1} of ${m.n}</div>
+  if (LIVE_ID !== gid) { LIVE_ID = gid; LIVE_SHOWN = 0; } else if (!res && !pvp) LIVE_SHOWN = 0;
+  const tm = (k, cls) => `<div class="tm ${cls}"><div class="who"><div class="ab">${esc(L[k].abbr)}${k === L.me ? ' <span class="muted" style="font-size:11px">you</span>' : ''}</div><div class="nm">${esc(L[k].team)} · OVR ${L[k].ovr}</div></div><span class="pts" id="s-${k}">0</span></div>`;
+  const title = pvp ? `🎮 Live vs ${esc(L.opp.name)}` : L.sb ? '🏆 Super Bowl · live' : `🎮 Live vs the ${esc(UT.BOTS[L.level].name)} bot`;
+  el.innerHTML = `<div class="live-h">${title} · play ${m.i + 1} of ${m.n}</div>
     <div class="scoreboard">${tm('away', 'away')}<div class="clk" id="clk">Kickoff</div>${tm('home', 'home')}</div>
-    ${res ? `<div class="mres ${res.good ? 'good' : res.good === false ? 'bad' : ''}"><div class="t">${esc(res.text)}</div>${res.vs ? `<div class="s">${esc(res.vs)} · you had ${res.odds}%</div>` : ''}</div>` : ''}
+    ${resHtml(res)}
     <div id="moment"></div>
-    <div style="text-align:center;margin-top:10px"><button class="btn sm" id="simRest" title="The rest of the moments are played on random calls">⏭ Sim the rest</button> <button class="btn sm" id="closeGame">✕ Close (resume from 🤖 Bots)</button></div>
+    <div style="text-align:center;margin-top:10px"><button class="btn sm" id="simRest" title="Your calls are picked at random for the rest of the game">${pvp ? '🏳️ Auto-pick the rest of my calls' : '⏭ Sim the rest'}</button> ${pvp ? '' : '<button class="btn sm" id="closeGame">✕ Close (resume from 🤖 Bots)</button>'}</div>
     <div class="err" id="liveErr"></div>
     <div class="summary"><h3>Scoring plays</h3><div id="plays"></div></div>`;
-  $('closeGame').onclick = () => { HOLD = null; el.hidden = true; drawAll(); };
-  $('simRest').onclick = () => call({ sim: true });
+  if ($('closeGame')) $('closeGame').onclick = () => { HOLD = null; el.hidden = true; drawAll(); };
+  $('simRest').onclick = () => { if (!pvp || confirm('Let the rest of your calls be picked at random?')) call(pvp ? { act: 'auto' } : { sim: true }); };
   const setScore = (h, a, when) => { $('s-home').textContent = h; $('s-away').textContent = a; if (when) $('clk').textContent = when; };
   const plays = L.plays, old = Math.min(LIVE_SHOWN, plays.length);
   $('plays').innerHTML = plays.slice(0, old).map(p => playRow(L, p)).join('') || '<p class="empty">No scoring yet.</p>';
   const last = plays[old - 1]; setScore(last?.h || 0, last?.a || 0, last?.when);
-  let i = old;
+  let i = old; const tag = (showLive.tag = (showLive.tag || 0) + 1);
   const step = () => { // the plays since the last moment, one at a time, then the next moment
-    if (HOLD !== 'live') return;
+    if (HOLD !== 'live' || tag !== showLive.tag) return;
     if (i >= plays.length) { LIVE_SHOWN = plays.length; setScore(L.h, L.a, `Q${m.q} ${clock(m.t)}`); return drawMoment(L); }
     const p = plays[i++];
     if (i === 1) $('plays').innerHTML = '';
     $('plays').insertAdjacentHTML('beforeend', playRow(L, p, 'new')); setScore(p.h, p.a, p.when);
     const hit = $('s-' + p.team); hit.classList.remove('flash'); void hit.offsetWidth; hit.classList.add('flash');
-    setTimeout(step, 1000);
+    setTimeout(step, pvp ? 700 : 1000);
   };
-  setTimeout(step, res ? 900 : 300);
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  setTimeout(step, res ? 900 : 200);
+  if (!pvp || m.i === 0) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   async function call(body) {
     el.querySelectorAll('.callb, #simRest').forEach(b => (b.disabled = true));
-    const r = await act('live', body, $('liveErr'), true);
+    if (pvp) { const r = await act('pvp', body.call ? { act: 'call', call: body.call, i: m.i } : body, $('liveErr'), true); if (r) S.me.pvp = r.me.pvp; return pvpTick(); }
+    const r = await act('live', { ...body, i: m.i }, $('liveErr'), true);
     if (!r) { el.querySelectorAll('.callb, #simRest').forEach(b => (b.disabled = false)); return; }
     if (r.live) return showLive(r.live, r.result);
-    // the end: the result of the last call, then the final with the box score
+    // the end: the result of the last call, then the final with the box score (and a Super Bowl's season)
     HOLD = null; r.game.xp = r.xp;
     showGame(r.game, false); apply(r); drawAll();
-    $('after').insertAdjacentHTML('afterbegin', `<div class="mres ${r.result.good ? 'good' : r.result.good === false ? 'bad' : ''}"><div class="t">${esc(r.result.text)}</div></div>`);
+    $('after').insertAdjacentHTML('afterbegin', resHtml(r.result) + (r.season ? seasonHtml(r.season) : ''));
   }
   function drawMoment(L) {
-    const you = L.h - L.a, sit = you > 0 ? `You're up ${L.h}-${L.a}` : you < 0 ? `You're down ${L.a}-${L.h}` : `Tied ${L.h}-${L.a}`;
+    const mineP = L.me === 'home' ? L.h : L.a, theirP = L.me === 'home' ? L.a : L.h, you = mineP - theirP, sit = you > 0 ? `You're up ${mineP}-${theirP}` : you < 0 ? `You're down ${theirP}-${mineP}` : `Tied ${mineP}-${theirP}`;
+    const open = !pvp || L.yourTurn, oppN = pvp ? esc(L.opp.name) : 'The bot';
+    const order = pvp ? (L.first ? `You call first: ${oppN} gets a read of it.` : `${oppN} calls first, so you get a read.`) : "The bot's call is in, and hidden.";
     $('moment').innerHTML = `<div class="moment"><div class="mh"><span class="mq">Q${m.q} ${clock(m.t)}</span><b>${m.side === 'off' ? '🏈' : '🛡️'} ${esc(m.name)}</b><span>${esc(m.text)}</span></div>
-      <div class="ms">${sit}. ${m.side === 'off' ? 'Your ball: pick the play.' : 'Their ball: pick the defense.'} The bot's call is hidden; the % is your chance against a random one.</div>
-      ${m.read ? `<div class="mread">🔎 Pre-snap read: <b>${esc(m.read.look)}</b> <span class="muted">· ${esc(m.read.by)} reads it right about ${m.read.odds}% of the time</span></div>` : ''}
-      <div class="calls">${m.calls.map(c => { const x = callInfo(L, c); return `<button class="callb" data-call="${c}"><b>${x.icon} ${esc(x.name)}</b>${x.p != null ? `<div class="p">${Math.round(100 * x.p)}%</div>` : ''}<span>${esc(x.sub)}</span></button>`; }).join('')}</div></div>`;
-    $('moment').querySelectorAll('[data-call]').forEach(b => (b.onclick = () => call({ call: b.dataset.call })));
+      <div class="ms">${sit}. ${m.side === 'off' ? 'Your ball.' : 'Their ball.'} ${order}${pvp ? ` <b class="tleft" id="tleft"></b>` : ''}</div>
+      ${m.read ? `<div class="mread">🔎 Pre-snap read: <b>${m.read.call ? UT.CALLS[m.read.call].icon + ' ' : ''}${esc(m.read.look)}</b> <span class="muted">· ${esc(m.read.by)} reads it right about ${m.read.odds}% of the time</span></div>` : ''}
+      ${pvp && L.picked ? `<div class="waiting">✓ Your call is in: ${UT.CALLS[L.picked] ? `${UT.CALLS[L.picked].icon} ${esc(UT.CALLS[L.picked].name)}` : esc(L.picked)}<div class="s">Waiting for ${oppN}…</div></div>` : !open ? `<div class="waiting">⏳ Waiting for ${oppN} to call it…</div>` : ''}
+      ${open ? `<div class="calls">${m.calls.map(c => { const x = callInfo(L, c); return `<button class="callb" data-call="${c}"><b>${x.icon} ${esc(x.name)}</b>${x.p != null ? `<div class="p">${L.first && x.hi != null ? `${Math.round(100 * x.lo)}–${Math.round(100 * x.hi)}` : Math.round(100 * (x.r ?? x.p))}%</div><span>${c === 'kick' ? 'to make it' : L.first ? `${m.side === 'off' ? 'to work' : 'to stop them'}, depending on their answer` : `${m.side === 'off' ? 'to work' : 'to stop them'}${x.r != null ? ` if the read is right (${Math.round(100 * x.p)}% on average)` : ', whatever they call'}`}</span>` : ''}<span>${esc(x.sub)}</span>${(x.perks || []).map(p => `<span class="pc">${p.icon} ${esc(p.name)} (${esc(p.who)})</span>`).join('')}</button>`; }).join('')}</div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">${L.first ? 'You call first and they answer with a read of it, so you see the range: their best answer to their worst. ' : ''}The % is the chance your call ${m.side === 'off' ? 'works (a good gain or a big play)' : 'stops theirs'}, from the matchup, both teams\' cards and perks. It isn\'t the chance of a touchdown: a play that works can end in a TD, a field goal or just a first down, and one that fails can still leave a field goal, or blow up.<br>They can call: ${m.opp.map(x => (UT.CALLS[x] ? `${UT.CALLS[x].icon} ${esc(UT.CALLS[x].name)}` : x === 'kick' ? '🥅 Kick' : '🦵 Punt')).join(' · ')}</p>` : ''}</div>`;
+    $('moment').querySelectorAll('[data-call]').forEach(b => (b.onclick = () => { b.classList.add('sel'); call({ call: b.dataset.call }); }));
   }
 }
+const resHtml = r => (r ? `<div class="mres ${r.good ? 'good' : r.good === false ? 'bad' : ''}"><div class="t">${esc(r.text)}</div>${r.vs ? `<div class="s">${esc(r.vs)} · your call had a ${r.odds}% chance${r.perks?.length ? ` · ✨ ${r.perks.map(p => `${p.icon} ${esc(p.who)}`).join(', ')}` : ''}</div>` : ''}</div>` : '');
+
+// ---------- 🎮 live games against players: checked every couple of seconds while one is on ----------
+let PVP_KEY = '', PVP_LEFT = 0, PVP_DONE = new Set();
+async function pvpTick() {
+  const me = VM.profile(); if (!me || !S.me) return;
+  const r = await fetch(`${API}/pvp/${me}`).then(r => r.json()).catch(() => null); if (!r?.ok) return;
+  const was = S.me.pvp; S.me.pvp = r.pvp; drawPvp(was);
+}
+function drawPvp(was) {
+  const P = S.me?.pvp, bar = $('pvpbar'), key = P ? [P.id, P.status, P.moment?.i, P.yourTurn, P.picked].join('|') : '';
+  if (P) PVP_LEFT = Date.now() + P.left;
+  if (!P) { bar.innerHTML = ''; if (was?.status === 'wait') { bar.innerHTML = `<div class="banner"><span>🎮 The live game with <b>${esc(was.opp.name)}</b> didn't start: ${was.me === 'home' ? "it timed out or they left" : "they weren't there"}.</span></div>`; setTimeout(() => { if (!S.me?.pvp) bar.innerHTML = ''; }, 8000); } if (was && HOLD === 'live' && LIVE_ID === was.id) { HOLD = null; $('game').hidden = true; load(); } PVP_KEY = ''; return; }
+  if (key === PVP_KEY && (P.status !== 'play' || HOLD === 'live')) return;
+  const prev = PVP_KEY; PVP_KEY = key; bar.innerHTML = '';
+  if (P.status === 'wait') {
+    bar.innerHTML = P.me === 'home' ? `<div class="banner"><span>🎮 <b>${esc(P.opp.name)}</b> (OVR ${P.opp.ovr}) is here for your live game! <span class="tleft" id="tleft"></span></span><span><button class="btn go sm" id="pvpGo">▶ I'm ready</button> <button class="btn sm" id="pvpNo">✕ Not now</button></span></div>`
+      : `<div class="banner"><span>🎮 Waiting for <b>${esc(P.opp.name)}</b> to get ready… <span class="tleft" id="tleft"></span></span><button class="btn sm" id="pvpNo">✕ Cancel</button></div>`;
+    const go = a => async () => { await act('pvp', { act: a }, null, true); pvpTick(); };
+    if ($('pvpGo')) $('pvpGo').onclick = go('ready'); $('pvpNo').onclick = go('decline');
+    if (P.me === 'home' && document.hidden) document.title = '🎮 Live game! · Virtual Measurement';
+    return;
+  }
+  document.title = 'Ultimate Team · Virtual Measurement';
+  if (P.status === 'done') {
+    if (PVP_DONE.has(P.id)) return; PVP_DONE.add(P.id);
+    fetch(`${API}/game/${P.gid}`).then(r => r.json()).then(async r => {
+      if (!r.ok) return; HOLD = null; r.game.xp = P.xp;
+      const k = P.me; r.game.moments = (r.game.moments || []).map(d => ({ ...d, odds: d.odds == null ? null : d.ball === k ? d.odds : 100 - d.odds, ...(d.reader !== k ? { read: undefined } : {}) }));
+      showGame(r.game, false); $('after').insertAdjacentHTML('afterbegin', resHtml(P.result));
+      await act('pvp', { act: 'leave' }, null, true); load();
+    });
+    return;
+  }
+  // the result of the last play, once, when the next one comes up
+  const at = LIVE_ID === P.id && prev ? +prev.split('|')[2] : P.moment.i, res = P.moment.i > at ? P.done[P.done.length - 1] : null;
+  showLive(P, res);
+}
+setInterval(() => { const P = S.me?.pvp, mineLive = P || S.queue.some(q => q.pid === VM.profile() && q.live); if (mineLive) pvpTick(); }, 2500);
+setInterval(() => { const t = $('tleft'); if (t && S.me?.pvp) { const s = Math.max(0, Math.ceil((PVP_LEFT - Date.now()) / 1000)); t.textContent = `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; } }, 250);
 
 // ---------- 📅 season ----------
 const recStr = s => `${s.wins}-${s.losses}${s.ties ? '-' + s.ties : ''}`;
 const teamName = t => S.teams?.find(x => x.t === t)?.name || t;
 function seasonHeadline(s) {
+  if (s.pending) return ['🎮 ' + recStr(s) + ' and in the Super Bowl!', 'Play it live in 🤖 Bots to finish the run.'];
   const lost = s.post.find(g => !g.w), lossG = s.games.find(g => !g.w);
   if (s.perfect) return [`🏆 PERFECT SEASON. ${s.games.length + s.post.length}-0.`, 'Pop the champagne. The 1972 Dolphins are calling to complain.'];
   if (s.champ) return [`🏆 ${recStr(s)} and Super Bowl champs`, `Your ${esc(s.team.name)} won it all on the ${esc(s.name || s.F)} schedule.`];
@@ -841,13 +899,13 @@ function seasonHeadline(s) {
   if (!s.playoffs) return [`${recStr(s)}. Missed the playoffs.`, lossG ? `First loss: week ${lossG.week}, ${lossG.us}–${lossG.them} ${lossG.where === 'home' ? 'vs' : 'at'} ${esc(lossG.opp)}.` : ''];
   return [`${recStr(s)}, out in the ${lost.round}`, `Lost ${lost.us}–${lost.them} to ${esc(lost.opp)}.`];
 }
-const wkTile = (g, label, cls = '') => `<div class="wk ${g.w ? 'W' : g.tie ? 'T' : 'L'} ${cls}"><div class="k">${label}</div><div class="o">${g.where === 'away' ? '@ ' : g.where === 'neutral' ? 'vs ' : ''}<b>${esc(g.opp)}</b></div><div><span class="r">${g.w ? 'W' : g.tie ? 'T' : 'L'}</span> ${g.us}–${g.them}${g.ot ? ' OT' : ''}</div></div>`;
+const wkTile = (g, label, cls = '') => `<div class="wk ${g.w ? 'W' : g.tie ? 'T' : 'L'} ${cls}"><div class="k">${label}</div><div class="o">${g.where === 'away' ? '@ ' : g.where === 'neutral' ? 'vs ' : ''}<b>${esc(g.opp)}</b></div>${g.pending ? '<div><span class="r">🎮 Live</span></div>' : ''}<div ${g.pending ? 'hidden' : ''}><span class="r">${g.w ? 'W' : g.tie ? 'T' : 'L'}</span> ${g.us}–${g.them}${g.ot ? ' OT' : ''}</div></div>`;
 function seasonHtml(s, upTo = Infinity) { // upTo: how many games are shown so far (the reveal)
   const all = [...s.games.map(g => [g, `Week ${g.week}`]), ...s.post.map(g => [g, g.round])];
   const shownN = Math.min(upTo, all.length), done = shownN >= all.length, [t, sub] = seasonHeadline(s);
   const reg = all.slice(0, Math.min(shownN, s.games.length)), post = all.slice(s.games.length, shownN);
   const w = reg.filter(([g]) => g.w).length, l = reg.filter(([g]) => !g.w && !g.tie).length, ti = reg.filter(([g]) => g.tie).length;
-  return `<div class="sbanner ${done && s.perfect ? 'perfect' : ''}">${done ? `<div class="t">${t}</div><div class="s">${sub}</div><div class="s" style="font-weight:700;color:var(--gold);margin-top:4px">+${s.coins != null ? `${s.coins.toLocaleString()} coins` : `${s.reward.toLocaleString()} points`}</div>`
+  return `<div class="sbanner ${done && s.perfect ? 'perfect' : ''}">${done ? `<div class="t">${t}</div><div class="s">${sub}</div><div class="s" style="font-weight:700;color:var(--gold);margin-top:4px">${s.pending ? '' : `+${s.coins != null ? `${s.coins.toLocaleString()} coins` : `${s.reward.toLocaleString()} points`}`}</div>`
       : `<div class="t">${w}-${l}${ti ? '-' + ti : ''}</div><div class="s">${shownN < s.games.length ? 'Playing the regular season…' : 'Playoffs…'}</div>`}</div>
     <div class="weeks">${reg.map(([g, k], i) => wkTile(g, k, i === shownN - 1 && !done ? 'new' : '')).join('')}</div>
     ${post.length ? `<h3 class="boxh" style="margin-top:12px">Playoffs</h3><div class="weeks">${post.map(([g, k], i) => wkTile(g, k, s.games.length + i === shownN - 1 && !done ? 'new' : '')).join('')}</div>` : ''}`;
@@ -858,9 +916,9 @@ function drawSeason() {
   if (HOLD === 'season') return; // a season is being revealed
   const fav = (() => { try { return localStorage.getItem('vm.utSched') || VM.pref('fav') || ''; } catch { return ''; } })();
   const R = UT.SEASON_REWARD, last = me.seasons[0], today = last && new Date(last.at).toDateString() === new Date().toDateString();
-  const pay = x => (SEA() ? `${Math.round(x / 2)} coins + ${Math.round(x / 4)} XP` : `${x} points`);
+  const pay = x => (SEA() ? `${Math.round(x / 2)} coins + ${(me.xpRules?.run || 0) + Math.round(x / 4)} XP` : `${x} points`);
   $('season').innerHTML = `<h2>📅 Schedule${SEA() ? ` · ${esc(me.season.plan.name)}` : ''}</h2>
-    <p class="muted" style="text-align:center;margin:0 0 12px;font-size:13px">One run a day: your lineup takes over a real team's schedule this season, like the 17-0 page. Make the playoffs with 10+ wins (13+ earns a bye).<br>
+    <p class="muted" style="text-align:center;margin:0 0 12px;font-size:13px">One run a day: your lineup takes over a real team's schedule this season, like the 17-0 page. Make the playoffs with 10+ wins (13+ earns a bye). 🎮 Reach the Super Bowl and you play it live.<br>
       <b style="color:var(--gold)">${pay(R.played)}</b> for playing, <b style="color:var(--gold)">${pay(R.playoffs)}</b> for making the playoffs, <b style="color:var(--gold)">${pay(R.champ)}</b> for winning the Super Bowl… and something special if you never lose. 🤫</p>
     <div class="bar2" style="margin:0 0 6px"><label>Schedule <select id="sched">${(S.teams || []).map(t => `<option value="${t.t}" ${t.t === fav ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       ${me.seasonReady ? `<button class="btn go" id="playSeason" ${isFull(me) ? '' : 'disabled'}>▶ Play today's season</button>` : '<button class="btn" disabled>✓ Played today. Next season tomorrow.</button>'}</div>
@@ -875,7 +933,7 @@ function drawSeason() {
   // past seasons
   $('seasonHist').hidden = !me.seasons.length;
   $('seasonHist').innerHTML = `<h2>📜 Your seasons</h2>${me.seasons.map(s => { const [t] = seasonHeadline(s);
-    return `<div class="row"><div><div class="t">${t}</div><div class="s">${new Date(s.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${esc(s.team.abbr)} on the ${esc(s.name || s.F)} schedule · OVR ${s.ovr}</div></div><div class="acts" style="color:var(--gold);font-weight:800">+${s.reward.toLocaleString()}</div></div>`; }).join('')}`;
+    return `<div class="row"><div><div class="t">${t}</div><div class="s">${new Date(s.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${esc(s.team.abbr)} on the ${esc(s.name || s.F)} schedule · OVR ${s.ovr}</div></div><div class="acts" style="color:var(--gold);font-weight:800">${s.pending ? '🎮' : `+${(s.coins ?? s.reward).toLocaleString()}`}</div></div>`; }).join('')}`;
 }
 // the season plays out a week at a time, the playoffs slower; the points and record wait for the end
 function revealSeason(r) {
@@ -883,7 +941,7 @@ function revealSeason(r) {
   HOLD = 'season';
   $('seasonOut').innerHTML = `<div style="text-align:center;margin-bottom:8px"><button class="btn sm" id="skipSeason">⏭ Skip to the end</button></div><div id="sv"></div>`;
   let i = 0, timer = null;
-  const end = () => { clearTimeout(timer); HOLD = null; apply(r); drawAll(); };
+  const end = () => { clearTimeout(timer); HOLD = null; apply(r); drawAll(); if (r.live) showLive(r.live); };
   const step = () => { i++; $('sv').innerHTML = seasonHtml(s, i); if (i >= n) return setTimeout(end, 600); timer = setTimeout(step, i >= s.games.length ? 1300 : 260); };
   $('skipSeason').onclick = end;
   timer = setTimeout(step, 300);
@@ -1044,6 +1102,7 @@ const closeModal = () => { $('modal').hidden = true; if (PLAN_DONE) { const f = 
 $('mx').onclick = closeModal; $('modal').onclick = e => { if (e.target === $('modal')) closeModal(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 function drawAll() {
+  if (S.me?.pvp && !PVP_KEY) drawPvp(null); // a live game found on loading the page
   VMCards.season = SEA() ? S.seasonInfo?.n || 0 : 0; // (sell values)
   drawModebar(); drawHero(); drawLineup(); drawPacks(); drawColl(); drawPlay(); drawBots();
   drawMarket();

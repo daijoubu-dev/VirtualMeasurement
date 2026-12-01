@@ -24,8 +24,9 @@
     else {
       const fits = U.cardFits(c);
       body = `<div class="bk-s">📋 Game plans &amp; 🎮 live calls</div>${fits.map(f => `<div class="bk-r ${f.pts >= 0 ? 'up' : 'dn'}"><span>${f.icon} ${esc(f.name)}${f.as ? ` <i>(${f.as})</i>` : ''}${f.style ? ` <i class="${f.style > 0 ? 'su' : 'sd'}">style ${f.style > 0 ? '+' : '−'}${Math.abs(f.style)}</i>` : ''}</span><b>${sign(f.pts)}</b></div>`).join('') || '<div class="bk-n">Plays in every plan, with no favorite.</div>'}
-        <div class="bk-n">Points a game this card adds to those plans: its grade against a 65 average, plus its style (from its real season: a deep threat is better at shot plays, a sack artist at the blitz…). The same goes for live calls.</div>`;
+        <div class="bk-n">Points a game it adds to those plans. Styles come from its real season and always cost something elsewhere.</div>`;
     }
+    const pk = U.perkOf(c); if (pk) body = `<div class="bk-s">✨ Perk</div><div class="bk-p"><b>${pk.icon} ${esc(pk.name)}</b> ${esc(pk.desc)}</div>` + body;
     return `<div class="cback"><div class="bk-h"><b>${esc(c.n)}</b><span>${c.s} ${esc(c.t)} · ${esc(POS_LABEL[c.g] || c.g)} · <b style="color:var(--rc)">${c.gr}</b> ${r.name}</span></div>${body}
       ${c.l ? `<div class="bk-l">${esc(c.l)}</div>` : ''}<div class="bk-f">Sells for ${U.sellValue(c, VMCards.season)} · ↻ to flip back</div></div>`;
   }
@@ -39,7 +40,8 @@
         ${pics.length ? `<div class="ph ${isLogo ? 'tlogo' : ''}"><img src="${esc(pics[0])}" data-alt="${esc(pics.slice(1).join(' '))}" alt="" loading="lazy" onerror="nextPic(this)"></div>` : ''}
         ${full ? '<div class="holo"></div><div class="spark"></div>' : ''}
         <div class="cbadge"><span class="gr">${c.gr}</span><span class="pos">${esc(slot || POS_LABEL[c.g] || c.g)}</span>${logo && !isLogo ? `<img class="tm" src="${esc(logo.replace('/i/teamlogos/', '/combiner/i?img=/i/teamlogos/').replace(/\.png$/, '.png&w=64&h=64'))}" alt="${esc(c.t)}" loading="lazy" onerror="this.remove()">` : ''}</div>
-        <div class="plate"><div class="nm ${c.n.length > 17 ? 'long' : ''}">${split ? `<span class="fn">${esc(words[0])} </span>${esc(words.slice(1).join(' '))}` : esc(c.n)}</div><div class="yr">${c.s} ${esc(c.t)}</div>${c.ed ? `<div class="ed">🏆 ${esc(c.ed)} edition</div>` : c.set ? `<div class="ed set">${esc(c.set)} set card</div>` : ''}<div class="ln">${esc(c.l)}</div>${(() => { const k = window.VM_UT.mainStyle?.(c), T = k && (window.VM_UT.TACTICS.off[k] || window.VM_UT.TACTICS.def[k]); return T ? `<div class="sty" title="Plays best in ${esc(T.name)} (its stats)">${T.icon} ${esc(T.name)}</div>` : ''; })()}
+        <div class="plate"><div class="nm ${c.n.length > 17 ? 'long' : ''}">${split ? `<span class="fn">${esc(words[0])} </span>${esc(words.slice(1).join(' '))}` : esc(c.n)}</div><div class="yr">${c.s} ${esc(c.t)}</div>${c.ed ? `<div class="ed">🏆 ${esc(c.ed)} edition</div>` : c.set ? `<div class="ed set">${esc(c.set)} set card</div>` : ''}<div class="ln">${esc(c.l)}</div>${(() => { const k = window.VM_UT.mainStyle?.(c), T = k && (window.VM_UT.TACTICS.off[k] || window.VM_UT.TACTICS.def[k]); const wk = window.VM_UT.weakStyle?.(c), W = wk && (window.VM_UT.TACTICS.off[wk] || window.VM_UT.TACTICS.def[wk]), pk = window.VM_UT.perkOf?.(c);
+      return (pk ? `<div class="pk" title="${esc(pk.desc)}">${pk.icon} ${esc(pk.name)}</div>` : '') + (T ? `<div class="sty" title="Best in ${esc(T.name)}${W ? `, worst in ${esc(W.name)}` : ''}">▲${T.icon} ${esc(T.name)}${W ? ` <span class="wk">▼${W.icon}</span>` : ''}</div>` : ''); })()}
           <div class="ft"><span>${full ? '✦ ' : ''}${r.name}</span>${sell ? `<button class="btn sm" data-sell="${sell}">Sell · ${window.VM_UT.sellValue(c, VMCards.season)}</button>` : ''}</div></div>
       </div></div>`;
   }

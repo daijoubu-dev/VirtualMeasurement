@@ -185,55 +185,132 @@
   const planOf = t => ({ off: TACTICS.off[t?.off] ? t.off : 'balanced', def: TACTICS.def[t?.def] ? t.def : 'balanced', tempo: TACTICS.tempo[t?.tempo] ? t.tempo : 'normal' });
   // points for the offense, by its plan against the other team's defense (a balanced side has no edge and no weakness)
   const VS = {
-    run: { blitz: 1.5, box: -3, zone: 2.5, man: 1 },
-    pass: { blitz: -1.5, box: 2.5, zone: -1, man: 0.5 },
-    quick: { blitz: 3, box: 0.5, zone: -1.5, man: -2.5 },
-    deep: { blitz: -2.5, box: 2.5, zone: -3, man: 2 },
+    run: { blitz: 2.5, box: -5, zone: 4, man: 1.5 },
+    pass: { blitz: -2.5, box: 4, zone: -2, man: 1 },
+    quick: { blitz: 4.5, box: 1, zone: -2.5, man: -4 },
+    deep: { blitz: -4, box: 4.5, zone: -5, man: 3 },
   };
   const avgGr = (C, ...slots) => slots.reduce((a, s) => a + (C[s]?.gr ?? BACKUP), 0) / slots.length;
-  // 🎨 a card's playstyle: how much better or worse (in grade points, ±STYLE_MAX) it plays in each plan, from its real
-  // season. A gunslinger QB is better at shot plays than the quick game, a deep threat WR the other way round…
-  const STYLE_MAX = 10, styles = new Map();
+  // 🎨 a card's playstyle: how much better or worse (in grade points) it plays in each plan. It's what the season was best
+  // at compared with cards of the same grade at the position, always paid for somewhere else: a card's styles add up to zero, so even
+  // a Mythic is great at a thing or two and has a drawback. The stronger the lean, the bigger the swing (STYLE_MIN to _MAX).
+  const STYLE_MIN = 10, STYLE_MAX = 28, MYTHIC_MIN = 20, styles = new Map();
+  // each stat's usual value for a card's grade (a + b × grade) and its spread: a style is against cards of the same grade, so
+  // Mythics differ from each other too (fitted on cards graded 55+)
+  const NORM = {
+    QB: { yds: [2048, 21.95, 767.4], tdr: [2.743, 0.05163, 1.21], intr: [5.514, -0.03247, 1.023] },
+    RB: { rush: [97.86, 13.34, 268.9], td: [-9.052, 0.2528, 3.622], rec: [-140.5, 6.267, 184.5] },
+    WR: { rec: [11.34, 0.8428, 17.81], yds: [-101.1, 15.02, 200], ypc: [11.45, 0.03457, 2.108], td: [-4.856, 0.1564, 2.47] },
+    OL: { ypc: [3.305, 0.0148, 0.399], sk: [8.087, -0.034, 1.582] },
+    DL: { sk: [-14.66, 0.2826, 2.392], tfl: [-12.89, 0.2821, 4.18] },
+    LB: { tkl: [80.23, 0.2687, 27.81], sk: [-5.424, 0.1068, 3.233], int: [-1.438, 0.03555, 1.376] },
+    DB: { int: [-5.642, 0.114, 1.733], pd: [-5.245, 0.213, 4.51], tkl: [57.61, 0.05589, 17.52] },
+    TE: { rec: [-0.6122, 0.7909, 18.09], yds: [-259.6, 12.42, 192.8], ypc: [8.236, 0.04537, 1.609], td: [-5.097, 0.1365, 2.542] },
+  };
+  const statOf = (c, re) => { const m = String(c.l).match(re); return m ? +m[1].replace(/,/g, '') : NaN; };
+  const rushOf = c => statOf(c, /([\d,]+) rush(?:\b|$)/); // a QB's line lists 300+ rushing yards
   function styleOf(c) {
-    if (!c?.l) return {};
-    if (styles.has(c.k + c.l)) return styles.get(c.k + c.l);
-    const n = re => { const m = String(c.l).match(re); return m ? +m[1].replace(/,/g, '') : NaN; }, cl = x => Math.max(-STYLE_MAX, Math.min(STYLE_MAX, Math.round(x * 10) / 10));
-    let s = {};
+    if (!c?.l || !NORM[c.g]) return {};
+    const key = c.k + c.l; if (styles.has(key)) return styles.get(key);
+    if (c.sty) return c.sty; // (a Legend whose line doesn't show it)
+    const n = re => statOf(c, re), z = (k, v) => (Number.isFinite(v) ? Math.max(-8, Math.min(8, (v - NORM[c.g][k][0] - NORM[c.g][k][1] * Math.min(c.gr, 99)) / NORM[c.g][k][2])) : 0); // (a stat the line doesn't have counts as average)
+    let raw = {};
     if (c.g === 'QB') {
-      const y = Math.max(1, n(/^([\d,]+) (?:pass )?yds/)), td = n(/([\d,]+) TD/), int = n(/([\d,]+) INT/), rush = n(/([\d,]+) rush$/);
-      const risk = (int / y) * 1000 - 3, score = (td / y) * 1000 - 6.5; // INTs and TDs per 1,000 yards against the usual
-      s = { pass: cl((y - 3800) / 90), deep: cl(score * 2 + risk * 1.5), quick: cl(-risk * 3 + (rush >= 350 ? 3 : 0)) };
-    } else if (c.g === 'WR' || c.g === 'TE') {
-      const rec = Math.max(1, n(/^([\d,]+) rec/)), y = n(/rec, ([\d,]+) yds/), ypc = y / rec, mid = c.g === 'TE' ? 11 : 13.5;
-      s = { deep: cl((ypc - mid) * 2.5), quick: cl((mid - 0.5 - ypc) * 2 + (rec - (c.g === 'TE' ? 55 : 70)) / 7), ...(c.g === 'WR' ? { pass: cl((y - 1000) / 80) } : {}) };
-    } else if (c.g === 'RB') s = { run: cl((n(/^([\d,]+) rush yds/) - 1000) / 70 + (n(/([\d,]+) TD/) - 8) * 0.5) };
-    else if (c.g === 'OL') s = { run: cl((n(/([\d.]+) yds\/carry/) - 4.3) * 9) };
-    else if (c.g === 'DL') s = { blitz: cl((n(/([\d.]+) sacks/) - 7) * 1.2), box: cl((n(/([\d,]+) TFL/) - 8) * 0.8) };
-    else if (c.g === 'LB') s = { blitz: cl((n(/([\d.]+) sacks/) - 3) * 2), box: cl((n(/^([\d,]+) tkl/) - 90) / 5), zone: cl((n(/([\d,]+) INT/) - 1) * 3) };
-    else if (c.g === 'DB') s = { zone: cl((n(/^([\d,]+) INT/) - 3) * 2), man: cl((n(/([\d,]+) PD/) - 11) * 0.8) };
-    s = Object.fromEntries(Object.entries(s).filter(([, v]) => Number.isFinite(v))); // (a stat the line doesn't have: no style for that plan)
-    styles.set(c.k + c.l, s);
-    return s;
+      const y = n(/^([\d,]+) (?:pass )?yds/), td = z('tdr', n(/([\d,]+) TD/) / y * 1000), int = z('intr', n(/([\d,]+) INT/) / y * 1000), rush = rushOf(c);
+      raw = { pass: z('yds', y), deep: td + 0.25 * int, quick: -int, ...(rush ? { run: (rush - 250) / 250 } : {}) }; // (a pocket QB's legs aren't a style: his drawback is in the passing game)
+    } else if (c.g === 'WR') raw = { deep: 1.2 * z('ypc', n(/rec, ([\d,]+) yds/) / n(/^([\d,]+) rec/)) + 0.6 * z('td', n(/([\d,]+) TD/)), quick: z('rec', n(/^([\d,]+) rec/)) - 0.5 * z('ypc', n(/rec, ([\d,]+) yds/) / n(/^([\d,]+) rec/)), pass: 0.8 * z('yds', n(/rec, ([\d,]+) yds/)) };
+    else if (c.g === 'TE') raw = { deep: z('ypc', n(/rec, ([\d,]+) yds/) / n(/^([\d,]+) rec/)), quick: z('rec', n(/^([\d,]+) rec/)), run: 0.6 * z('td', n(/([\d,]+) TD/)) - 0.8 * z('rec', n(/^([\d,]+) rec/)) };
+    else if (c.g === 'RB') raw = { run: 0.7 * z('rush', n(/^([\d,]+) rush/)) + 0.3 * z('td', n(/([\d,]+) TD/)), quick: z('rec', n(/([\d,]+) rec yds/)) };
+    else if (c.g === 'OL') raw = { run: z('ypc', n(/([\d.]+) yds\/carry/)), pass: -z('sk', n(/([\d.]+)% sack/)) };
+    else if (c.g === 'DL') { const tfl = n(/([\d,]+) TFL/); raw = { blitz: z('sk', n(/([\d.]+) sacks/)), box: tfl ? z('tfl', tfl) : 0 }; } // (older seasons have no TFLs: 0 isn't a real 0)
+    else if (c.g === 'LB') raw = { blitz: z('sk', n(/([\d.]+) sacks/)), box: z('tkl', n(/^([\d,]+) tkl/)), zone: z('int', n(/([\d,]+) INT/)) };
+    else if (c.g === 'DB') raw = { zone: z('int', n(/^([\d,]+) INT/)), man: z('pd', n(/([\d,]+) PD/)) };
+    const v = Object.values(raw), avg = v.reduce((a, b) => a + b, 0) / v.length, top = Math.max(...v.map(x => Math.abs(x - avg)));
+    const size = Math.max(c.gr >= 99 ? MYTHIC_MIN : STYLE_MIN, Math.min(STYLE_MAX, 6 + 11 * top));
+    const st = top < 0.02 ? {} : Object.fromEntries(Object.entries(raw).map(([k, x]) => [k, Math.round((x - avg) / top * size)]));
+    styles.set(key, st);
+    return st;
   }
-  // a card's main style: the plan it's best at (if it's clearly better at one)
-  const mainStyle = c => { const e = Object.entries(styleOf(c)).sort((a, b) => b[1] - a[1])[0]; return e && e[1] >= 2 ? e[0] : null; };
-  // the average grade of a plan's slots, with each card's style for that plan
-  const planGr = (C, plan, slots) => slots.reduce((a, s) => a + (C[s] ? C[s].gr + (styleOf(C[s])[plan] || 0) : BACKUP), 0) / slots.length;
-  // how well the cards suit the plan: about ±1.5 points for a great or poor fit
-  const OFF_FIT = { run: ['RB', 'OL'], pass: ['QB', 'WR1', 'WR2'], quick: ['QB', 'TE', 'WR2'], deep: ['QB', 'WR1'] };
-  const DEF_FIT = { blitz: ['DL1', 'DL2', 'LB'], box: ['DL1', 'DL2', 'LB'], zone: ['DB1', 'DB2', 'LB'], man: ['DB1', 'DB2'] };
+  // a card's best and worst plan
+  const sortedStyle = c => Object.entries(styleOf(c)).sort((a, b) => b[1] - a[1]);
+  const mainStyle = c => { const e = sortedStyle(c)[0]; return e && e[1] >= 4 ? e[0] : null; };
+  const weakStyle = c => { const e = sortedStyle(c).pop(); return e && e[1] <= -4 ? e[0] : null; };
+  // how much each spot counts in a plan
+  const OFF_FIT = { run: { RB: 0.4, OL: 0.35, TE: 0.15, QB: 0.1 }, pass: { QB: 0.4, WR1: 0.2, WR2: 0.2, OL: 0.2 }, quick: { QB: 0.3, RB: 0.25, TE: 0.25, WR2: 0.2 }, deep: { WR1: 0.4, QB: 0.35, WR2: 0.15, TE: 0.1 } };
+  const DEF_FIT = { blitz: { DL1: 0.35, DL2: 0.35, LB: 0.3 }, box: { DL1: 0.33, DL2: 0.33, LB: 0.34 }, zone: { DB1: 0.35, DB2: 0.35, LB: 0.3 }, man: { DB1: 0.5, DB2: 0.5 } };
+  // a lineup in a plan: the average grade and the average style of its spots; as points a game, styles count far more
+  const fitOf = (C, plan, W) => Object.entries(W).reduce((a, [s, w]) => ({ g: a.g + w * (C[s]?.gr ?? BACKUP), st: a.st + w * (C[s] ? styleOf(C[s])[plan] || 0 : 0) }), { g: 0, st: 0 });
+  const planGr = (C, plan, W) => { const f = fitOf(C, plan, W); return f.g + f.st; };
+  const FIT_G = 0.05, FIT_ST = 0.25;
+  const planFit = (C, plan) => { const W = OFF_FIT[plan] || DEF_FIT[plan]; if (!W) return 0; const f = fitOf(C, plan, W); return (f.g - 65) * FIT_G + f.st * FIT_ST; };
+
+  // ✨ perks: every Mythic (and 👑 Legend) has one, by position. In 🎮 live games a perk changes the odds of the calls and
+  // moments it's about (odds), how often a good call breaks big (boom) or a bad one blows up (risk). In simmed games it's
+  // worth a little all the time and more when the game plan is the one it's about. x = { kind, o, d, home } of a call.
+  const PASSES = ['pass', 'fade', 'quick', 'screen', 'deep', 'pa'], RUNS = ['run', 'keeper'];
+  const PERKS = {
+    ice: { g: 'QB', icon: '🧊', name: 'Ice in his veins', desc: 'Two-minute drills: +18% on every call.', on: x => x.kind === 'drive', odds: 0.18, plans: ['pass', 'quick'] },
+    scrambler: { g: 'QB', icon: '🏃', name: 'Scrambler', desc: 'QB keepers: +20%, and they break big more often.', on: x => x.o === 'keeper', odds: 0.2, boom: 0.2, plans: ['run'] },
+    cannon: { g: 'QB', icon: '🚀', name: 'Cannon arm', desc: 'Go routes and play-action: +15%.', on: x => x.o === 'deep' || x.o === 'pa', odds: 0.15, plans: ['deep'] },
+    surgeon: { g: 'QB', icon: '🩺', name: 'Surgeon', desc: 'Dropbacks and quick slants: +13%, and bad ones blow up less.', on: x => x.o === 'pass' || x.o === 'quick', odds: 0.13, risk: -0.2, plans: ['pass', 'quick'] },
+    ram: { g: 'RB', icon: '🐏', name: 'Battering ram', desc: 'Runs in the red zone and on 4th down: +20%.', on: x => RUNS.includes(x.o) && (x.kind === 'redzone' || x.kind === 'fourth'), odds: 0.2, plans: ['run'] },
+    homerun: { g: 'RB', icon: '💥', name: 'Home-run hitter', desc: 'Power runs and screens: +5%, and they break big far more often.', on: x => x.o === 'run' || x.o === 'screen', odds: 0.05, boom: 0.35, plans: ['run'] },
+    swiss: { g: 'RB', icon: '🪄', name: 'Safety valve', desc: 'Screens and quick slants: +15%.', on: x => x.o === 'screen' || x.o === 'quick', odds: 0.15, plans: ['quick'] },
+    mossed: { g: 'WR', icon: '🙌', name: 'Mossed!', desc: 'Fades anywhere, and any deep shot in the red zone: +18%.', on: x => x.o === 'fade' || (x.o === 'deep' && x.kind === 'redzone'), odds: 0.18, plans: ['pass', 'deep'] },
+    burner: { g: 'WR', icon: '💨', name: 'Burner', desc: 'Go routes and play-action: +8%, and they break big far more often.', on: x => x.o === 'deep' || x.o === 'pa', odds: 0.08, boom: 0.3, plans: ['deep'] },
+    route: { g: 'WR', icon: '📐', name: 'Route technician', desc: 'Dropbacks and quick slants against man coverage: +20%.', on: x => (x.o === 'pass' || x.o === 'quick') && (x.d === 'man' || x.d === 'robber'), odds: 0.2, plans: ['quick', 'pass'] },
+    redzone: { g: 'TE', icon: '🗼', name: 'Red-zone tower', desc: 'Passes in the red zone: +17%.', on: x => x.kind === 'redzone' && PASSES.includes(x.o), odds: 0.17, plans: ['pass', 'deep'] },
+    chains: { g: 'TE', icon: '⛓️', name: 'Moves the chains', desc: 'Passes on 3rd and 4th down: +15%.', on: x => (x.kind === 'third' || x.kind === 'fourth' || x.kind === 'backed') && PASSES.includes(x.o), odds: 0.15, plans: ['quick'] },
+    wall: { g: 'OL', icon: '🧱', name: 'The wall', desc: 'Passes against blitzes: +18%.', on: x => PASSES.includes(x.o) && (x.d === 'blitz' || x.d === 'fire'), odds: 0.18, plans: ['pass', 'deep'] },
+    maulers: { g: 'OL', icon: '🚜', name: 'Maulers', desc: 'Power runs: +14%.', on: x => x.o === 'run', odds: 0.14, plans: ['run'] },
+    closer: { g: 'DL', icon: '⏰', name: 'Clutch sacker', desc: 'Their two-minute drills: −15%, and they blow up more.', on: x => x.kind === 'drive', odds: 0.15, risk: 0.2, plans: ['blitz'] },
+    wrecker: { g: 'DL', icon: '🌪️', name: 'Run wrecker', desc: 'Their runs: −14%.', on: x => RUNS.includes(x.o), odds: 0.14, plans: ['box'] },
+    hammer: { g: 'LB', icon: '🔨', name: 'The hammer', desc: 'Your blitzes: −10% for them, and they blow up more.', on: x => x.d === 'blitz' || x.d === 'fire', odds: 0.1, risk: 0.2, plans: ['blitz'] },
+    enforcer: { g: 'LB', icon: '🛑', name: 'Goal-line enforcer', desc: 'Their red-zone and 4th-down plays: −12%.', on: x => x.kind === 'redzone' || x.kind === 'fourth', odds: 0.12, plans: ['box'] },
+    shadow: { g: 'LB', icon: '👁️', name: 'Shadow', desc: 'Their keepers, screens and quick slants: −13%.', on: x => ['keeper', 'screen', 'quick'].includes(x.o), odds: 0.13, plans: ['zone'] },
+    hawk: { g: 'DB', icon: '🦅', name: 'Ball hawk', desc: 'Their passes: −5%, and bad ones turn into takeaways far more often.', on: x => PASSES.includes(x.o), odds: 0.05, risk: 0.3, plans: ['zone'] },
+    island: { g: 'DB', icon: '🏝️', name: 'Island', desc: 'Your press man and robber: −14% for them.', on: x => x.d === 'man' || x.d === 'robber', odds: 0.14, plans: ['man'] },
+    clockm: { g: 'HC', icon: '⏱️', name: 'Clock master', desc: 'Two-minute drills, yours and theirs: 9% your way.', on: x => x.kind === 'drive', odds: 0.09, both: true },
+    gambler: { g: 'HC', icon: '🎲', name: 'Riverboat gambler', desc: '4th downs and sudden changes with the ball: +12%.', on: x => x.kind === 'fourth' || x.kind === 'sudden', odds: 0.12 },
+    noise: { g: 'ST', icon: '📣', name: 'Deafening', desc: "At home: −8% on the other team's 3rd downs, 4th downs and two-minute drills.", on: x => ['third', 'fourth', 'backed', 'drive'].includes(x.kind), odds: 0.08 },
+  };
+  // who has which: the famous ones by name, everyone else by what the card is best at
+  const PERK_BY_NAME = {
+    'Tom Brady': 'ice', 'Joe Montana': 'ice', 'Patrick Mahomes': 'ice', 'Lamar Jackson': 'scrambler', 'Steve Young': 'scrambler', 'Dan Marino': 'cannon', 'Kurt Warner': 'cannon', 'Peyton Manning': 'surgeon',
+    'Emmitt Smith': 'ram', 'Walter Payton': 'ram', 'Jim Brown': 'ram', 'Priest Holmes': 'ram', 'LaDainian Tomlinson': 'ram', 'Barry Sanders': 'homerun', 'Chris Johnson': 'homerun', 'Marshall Faulk': 'swiss', 'Christian McCaffrey': 'swiss',
+    'Randy Moss': 'mossed', 'Odell Beckham Jr.': 'mossed', 'Terrell Owens': 'mossed', 'Torry Holt': 'burner', 'Jerry Rice': 'route', 'Marvin Harrison': 'route', 'Cooper Kupp': 'route', 'Davante Adams': 'route', 'Antonio Brown': 'route', 'Puka Nacua': 'route',
+    'Rob Gronkowski': 'redzone', 'Antonio Gates': 'redzone', 'Travis Kelce': 'chains', 'Kellen Winslow': 'chains',
+    'J.J. Watt': 'closer', 'Von Miller': 'closer', 'Michael Strahan': 'closer', 'Dwight Freeney': 'closer', 'Aaron Donald': 'wrecker', 'Reggie White': 'closer',
+    'Lawrence Taylor': 'hammer', 'Micah Parsons': 'hammer', 'Shaquil Barrett': 'hammer', 'Ray Lewis': 'enforcer', 'Patrick Willis': 'enforcer', 'Brian Urlacher': 'shadow', 'Derrick Brooks': 'shadow',
+    'Ed Reed': 'hawk', 'Charles Woodson': 'hawk', 'Ronnie Lott': 'hawk', 'Deion Sanders': 'island', 'Champ Bailey': 'island', 'Richard Sherman': 'island',
+    'Bill Belichick': 'clockm', 'Vince Lombardi': 'clockm', 'Don Shula': 'clockm', 'Jon Gruden': 'gambler', 'Dick Vermeil': 'gambler', 'Bill Walsh': 'gambler',
+  };
+  function perkOf(c) {
+    if (!c || !(c.gr >= 99 || c.legend)) return null;
+    const named = PERK_BY_NAME[c.n]; if (named && PERKS[named].g === c.g) return { key: named, ...PERKS[named] };
+    const m = sortedStyle(c)[0]?.[0];
+    const key = { QB: rushOf(c) >= 450 ? 'scrambler' : m === 'deep' ? 'cannon' : 'surgeon', RB: m === 'quick' ? 'swiss' : 'homerun', WR: m === 'deep' ? 'burner' : m === 'pass' ? 'mossed' : 'route', TE: m === 'quick' ? 'chains' : 'redzone',
+      OL: m === 'run' ? 'maulers' : 'wall', DL: m === 'box' ? 'wrecker' : 'closer', LB: m === 'blitz' ? 'hammer' : m === 'zone' ? 'shadow' : 'enforcer', DB: m === 'man' ? 'island' : 'hawk', HC: 'gambler', ST: 'noise' }[c.g];
+    return key ? { key, ...PERKS[key] } : null;
+  }
+  const isOffPerk = k => ['QB', 'RB', 'WR', 'TE', 'OL'].includes(PERKS[k].g);
+  // a lineup's perks in a simmed game, in points for that side of the ball
+  const PERK_SIM = 0.25, PERK_PLAN = 1;
+  const perkPts = (C, off, plan) => Object.values(C).map(perkOf).filter(p => p && p.plans && isOffPerk(p.key) === off).reduce((a, p) => a + (p.plans.includes(plan) ? PERK_PLAN : PERK_SIM), 0);
   const coachMult = c => 0.75 + c / 200; // a 99 coach makes his side's edges ~25% bigger, a 1 coach ~25% smaller
   // Everything the plans do to one team's scoring: points, extra swing, and the reasons (for the game page)
   function planEdge(atkCards, atkPlan, defCards, defPlan) {
     const notes = [], o = atkPlan.off, d = defPlan.def;
     const vs = VS[o]?.[d] || 0;
-    const fitO = OFF_FIT[o] ? (planGr(atkCards, o, OFF_FIT[o]) - 65) * 0.06 : 0;
-    const fitD = DEF_FIT[d] ? (planGr(defCards, d, DEF_FIT[d]) - 65) * 0.06 : 0;
+    const fitO = planFit(atkCards, o), fitD = planFit(defCards, d);
     const raw = vs + fitO - fitD, mult = raw > 0 ? coachMult(coachOf(atkCards)) : coachMult(coachOf(defCards));
     let pts = raw * mult, sd = 0;
     if (vs) notes.push({ kind: vs > 0 ? 'beat' : 'stuffed', pts: vs * mult, o, d });
     if (Math.abs(fitO) >= 0.3) notes.push({ kind: 'fitO', pts: fitO * mult, o });
     if (Math.abs(fitD) >= 0.3) notes.push({ kind: 'fitD', pts: -fitD * mult, d });
+    // ✨ perks: both sides' (they count whatever the plans are, more in the plan they're about)
+    const pk = perkPts(atkCards, true, o) - perkPts(defCards, false, d);
+    if (pk) { pts += pk; if (Math.abs(pk) >= 0.5) notes.push({ kind: 'perk', pts: pk }); }
     // tempo (both teams' choices count for both teams' scoring) and the plans that pair with it
     for (const t of [atkPlan.tempo, defPlan.tempo]) { if (t === 'hurry') { pts += 1; sd += 1.2; } if (t === 'grind') { pts -= 1.2; sd -= 1.2; } }
     if ((atkPlan.tempo === 'hurry' && (o === 'quick' || o === 'pass')) || (atkPlan.tempo === 'grind' && o === 'run')) { pts += 0.8; notes.push({ kind: 'tempo', pts: 0.8, o, t: atkPlan.tempo }); }
@@ -399,7 +476,7 @@
     });
     const seq = best.map((p, i) => ({ p, q: quarters[i], t: times[i] }));
     if (LV) { // 🎮 the decided plays go in at their times, and the final score (and any overtime) comes from everything
-      for (const x of LV.extras || []) seq.push({ p: { team: x.team, pts: x.pts, kind: x.kind, yds: x.yds, text: x.text, pick6: x.pick6, fixed: true, note: x.note,
+      for (const x of LV.extras || []) seq.push({ p: { team: x.team, pts: x.pts, kind: x.kind, yds: x.yds, text: x.text, pick6: x.pick6, fumble: x.fumble, fixed: true, note: x.note,
         who: (x.who || []).map(s => (s === 'K' ? R[x.team].kicker : R[x.team].P[s])).filter(Boolean) }, q: x.q, t: x.t });
       seq.sort((x, y) => x.q - y.q || y.t - x.t);
       hs = sum(seq.filter(x => x.p.team === 'home').map(x => x.p.pts)); as = sum(seq.filter(x => x.p.team === 'away').map(x => x.p.pts));
@@ -559,6 +636,11 @@
     return pick;
   }
   const randomPlan = (rand = Math.random) => { const k = o => Object.keys(o)[Math.floor(rand() * Object.keys(o).length)]; return { off: k(TACTICS.off), def: k(TACTICS.def), tempo: k(TACTICS.tempo) }; };
+  // a bot mostly (80%) plays one of its two best-suited plans on each side, and now and then anything
+  function suitedPlan(C, rand = Math.random) {
+    const top = FIT => Object.keys(FIT).sort((a, b) => planFit(C, b) - planFit(C, a))[rand() < 0.6 ? 0 : 1], any = randomPlan(rand);
+    return { off: rand() < 0.8 ? top(OFF_FIT) : any.off, def: rand() < 0.8 ? top(DEF_FIT) : any.def, tempo: any.tempo };
+  }
   function makeBot(pools, level, rand = Math.random) {
     const B = BOTS[level]; if (!B) throw new Error('No such bot.');
     const target = B.ovr[0] + Math.round(rand() * (B.ovr[1] - B.ovr[0]));
@@ -576,23 +658,25 @@
       const d = Math.abs(ratings(cards).ovr - target);
       if (d < bestD) { best = cards; bestD = d; }
     }
-    return { name: `${B.name} bot`, team: B.team, abbr: B.abbr, cards: best, ovr: ratings(best).ovr, level, tactics: randomPlan(rand) };
+    return { name: `${B.name} bot`, team: B.team, abbr: B.abbr, cards: best, ovr: ratings(best).ovr, level, tactics: suitedPlan(best, rand) };
   }
 
   // ---------- 📅 season: take over a real franchise's schedule this season (like 17-0) ----------
   // L = { season, teams: [{ t, name, nick, conf }], off: {t: pts}, def: {t: pts allowed}, lg, sched: {t: [{ week, opp, home }]} }
   // Your coach counts (in your points scored and allowed) and so does your stadium's home field in home games.
   const SEASON_REWARD = { played: 100, playoffs: 200, champ: 300, perfect: 1000 };
-  function simSeason(cards, L, F, seed) {
-    const rand = rng(seed), R = ratings(cards);
+  // opts: handicap (points a game the opponents get), perfect (never lose), sb: 'live' (stop at the Super Bowl, to be played live)
+  function simSeason(cards, L, F, seed, opts = {}) {
+    const rand = rng(seed), R = ratings(cards), hc = (opts.handicap || 0) / 2;
     const randn = () => { let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
     const realScore = x => { x = Math.max(0, Math.round(x)); return x === 1 ? (rand() < 0.5 ? 0 : 3) : x; };
     const winP = m => 0.5 * (1 + erf(m / (SD * Math.SQRT2) / Math.SQRT2));
     const conf = t => L.teams.find(x => x.t === t)?.conf;
     function playOne(opp, where, canTie) {
       const h = where === 'home' ? R.hfa / 2 : where === 'away' ? -HFA / 2 : 0;
-      const me = R.ppg + (L.def[opp] - L.lg) / 2 + h, them = R.pa + (L.off[opp] - L.lg) / 2 - h;
+      const me = R.ppg + (L.def[opp] - L.lg) / 2 + h - hc, them = R.pa + (L.off[opp] - L.lg) / 2 - h + hc;
       let a = realScore(me + randn() * SD), b = realScore(them + randn() * SD), ot = false, tie = false;
+      if (opts.perfect && a <= b) a = b + [3, 4, 7, 10][Math.floor(rand() * 4)];
       if (a === b) { // a regular-season overtime can end tied (about 1 in 12), a playoff game can't
         ot = true;
         if (canTie && rand() < 0.08) { tie = true; if (rand() < 0.5) { a += 3; b += 3; } }
@@ -608,12 +692,17 @@
       const mine = rank(conf(F)), theirs = rank(conf(F) === 'AFC' ? 'NFC' : 'AFC');
       const path = [{ round: 'Divisional', opp: mine[3], where: 'home' }, { round: `${conf(F)} Championship`, opp: mine[0], where: 'home' }, { round: 'Super Bowl', opp: theirs[0], where: 'neutral' }];
       if (wins < 13) path.unshift({ round: 'Wild Card', opp: mine[2], where: 'away' });
-      for (const g of path) { const r = { round: g.round, ...playOne(g.opp, g.where, false) }; post.push(r); if (!r.w) break; }
+      for (const g of path) {
+        if (g.round === 'Super Bowl' && opts.sb === 'live') { post.push({ round: g.round, opp: g.opp, where: g.where, us: 0, them: 0, w: false, pending: true }); break; }
+        const r = { round: g.round, ...playOne(g.opp, g.where, false) }; post.push(r); if (!r.w) break;
+      }
     }
-    const champ = post.length > 0 && post[post.length - 1].round === 'Super Bowl' && post[post.length - 1].w;
-    const perfect = wins === games.length && games.length > 0 && champ;
-    const reward = perfect ? SEASON_REWARD.perfect : champ ? SEASON_REWARD.champ : wins >= 10 ? SEASON_REWARD.playoffs : SEASON_REWARD.played;
-    return { F, season: L.season, games, wins, ties, losses: games.length - wins - ties, post, playoffs: wins >= 10, champ, perfect, reward, ovr: R.ovr };
+    return finishRun({ F, season: L.season, games, wins, ties, losses: games.length - wins - ties, post, playoffs: wins >= 10, ovr: R.ovr });
+  }
+  // a run's result from its games (again after a live Super Bowl)
+  function finishRun(s) {
+    const sb = s.post[s.post.length - 1], champ = !!sb && sb.round === 'Super Bowl' && sb.w, perfect = champ && s.games.length > 0 && s.wins === s.games.length;
+    return { ...s, champ, perfect, pending: !!sb?.pending, reward: perfect ? SEASON_REWARD.perfect : champ ? SEASON_REWARD.champ : s.playoffs ? SEASON_REWARD.playoffs : SEASON_REWARD.played };
   }
 
   // ---------- 🗓️ seasonal mode: two-week seasons where everyone starts from nothing ----------
@@ -638,7 +727,7 @@
   // From Season 2 on: bot wins pay coins only BOT_CAP times a day (XP always counts), and there's a 📅 Schedule run a day.
   const SEASONS = {
     1: { name: 'Opening Drive', icon: '🏈', desc: 'The first season: everyone starts from a starter pack and 500 coins.' },
-    2: { name: 'Mythic Madness', icon: '🌈', desc: "Every card in every pack is a Mythic 99. Every team is stacked, so game plans, coaches and live calls decide it.", mods: { allMythic: true }, legends: ['rice', 'montana'] },
+    2: { name: 'Mythic Madness', icon: '🌈', desc: "Every card in every pack is a Mythic 99. Every team is stacked, so styles, perks, game plans and live calls decide it. Hall of Famer bots only.", mods: { allMythic: true, bots: ['hard'], schedule: 'roll' }, legends: ['rice', 'montana'] },
     3: { name: 'The Gauntlet', icon: '⚔', desc: 'Competitive lineups only: every game, bots included, is played with the rarity budget (24, one Mythic, no coach or stadium).', mods: { compOnly: true }, legends: ['white', 'lt'] },
     4: { name: 'Throwback', icon: '📼', desc: 'Only player-seasons from 1999 to 2009 come out of packs.', mods: { era: [1999, 2009] }, legends: ['payton', 'marino'] },
     5: { name: 'Prime Time', icon: '📺', desc: "Playoff season: only the newest season's cards (last year's) come out of packs.", mods: { era: 'current' }, legends: ['barry', 'deion'] },
@@ -654,10 +743,10 @@
     { id: 'white', n: 'Reggie White', s: 1987, t: 'PHI', g: 'DL', l: '21 sacks in 12 games' },
     { id: 'marino', n: 'Dan Marino', s: 1984, t: 'MIA', g: 'QB', l: '5,084 pass yds, 48 TD · MVP' },
     { id: 'payton', n: 'Walter Payton', s: 1977, t: 'CHI', g: 'RB', l: '1,852 rush yds, 14 TD · MVP' },
-    { id: 'deion', n: 'Deion Sanders', s: 1994, t: 'SF', g: 'DB', l: '6 INT, 303 return yds, 3 TD · DPOY' },
+    { id: 'deion', n: 'Deion Sanders', s: 1994, t: 'SF', g: 'DB', l: '6 INT, 303 return yds, 3 TD · DPOY', sty: { man: 26, zone: -26 } },
     { id: 'barry', n: 'Barry Sanders', s: 1997, t: 'DET', g: 'RB', l: '2,053 rush yds, 11 TD · MVP' },
     { id: 'emmitt', n: 'Emmitt Smith', s: 1995, t: 'DAL', g: 'RB', l: '1,773 rush yds, 25 TD' },
-    { id: 'young', n: 'Steve Young', s: 1994, t: 'SF', g: 'QB', l: '3,969 pass yds, 35 TD, 10 INT · MVP' },
+    { id: 'young', n: 'Steve Young', s: 1994, t: 'SF', g: 'QB', l: '3,969 pass yds, 35 TD, 10 INT, 293 rush · MVP' },
     { id: 'jimbrown', n: 'Jim Brown', s: 1963, t: 'CLE', g: 'RB', l: '1,863 rush yds, 12 TD · MVP' },
     { id: 'lott', n: 'Ronnie Lott', s: 1986, t: 'SF', g: 'DB', l: '10 INT' },
     { id: 'winslow', n: 'Kellen Winslow', s: 1980, t: 'SD', g: 'TE', l: '89 rec, 1,290 yds, 9 TD' },
@@ -670,7 +759,9 @@
   function seasonPlan(n) {
     const rest = ['emmitt', 'young', 'jimbrown', 'lott', 'winslow', 'shula', 'lombardi', 'walsh'], i = (n - 7) * 2;
     const s = SEASONS[n] || { name: MORE_NAMES[(n - 7) % MORE_NAMES.length], icon: '🗓️', desc: 'A regular season.', legends: [rest[i % rest.length], rest[(i + 1) % rest.length]] };
-    return { n, ...s, mods: s.mods || {}, botCap: n >= 2 ? BOT_CAP : null, schedule: n >= 2 };
+    // from Season 2: bot coins and XP stop after BOT_CAP wins a day (losses: after BOT_CAP losses), but they pay enough that a
+    // week of bot games and schedule runs finishes the track; and live games against players
+    return { n, ...s, mods: s.mods || {}, botCap: n >= 2 ? BOT_CAP : null, schedule: n >= 2, livePvp: n >= 2, xp: n >= 2 ? { ...SEASON.xp, botWin: 75, botLoss: 25, run: 100 } : { ...SEASON.xp, run: 0 } };
   }
   const seasonName = n => (n ? `${seasonPlan(n).icon} ${seasonPlan(n).name}` : '');
   // the cards a season's packs come from (sb: the Super Bowl teams once known). 'current' is the newest season the cards have.
@@ -711,91 +802,169 @@
     return { tbd, track: { ...a, k: `${a.k}|S${n}`, gr: 99, ed: nm }, champ: { ...b, k: `${b.k}|S${n}C`, gr: 99, ed: `${nm} Champion` } };
   }
 
-  // ---------- 🎮 live bot games: the sim stops at key moments and you make the call ----------
-  // Five moments a game, three on offense and two on defense (the last one depends on the score: behind or tied, a
-  // two-minute drill; ahead, their last drive). Your call goes up against the bot's hidden one: the same counters as the
-  // game plans (VS), your cards for that call against theirs, and your coach. The rest of the game is a normal sim at
-  // LIVE.scale × the scoring. Wins pay LIVE.mult × the bot's pay.
-  const LIVE = { scale: 0.55, mult: 2, moments: 5 };
-  const OFF_CALLS = ['run', 'pass', 'quick', 'deep'], DEF_CALLS = ['blitz', 'box', 'zone', 'man'];
+  // ---------- 🎮 live games (against bots and against players): the sim stops at key moments and you make the calls ----------
+  // One team has the ball each time. Both make a call, hidden from the other: whoever commits second gets a 🔎 pre-snap read
+  // of the first call (right 60–88% of the time, by their QB's or linebacker's grade). Each moment offers 5 of the 8 calls
+  // a side. The calls meet (LVS), with the cards' grades and styles for them, the coach and ✨ perks. How well it works
+  // decides what happens: a big play, a good one, a stop or a disaster. The rest of the game is a normal sim at LIVE.scale ×
+  // the scoring, so most of the points come from the calls.
+  const LIVE = { scale: 0.35, mult: 2, moments: 7, pvp: 8 };
+  // boom: how much of a success is a big play; risk: how much of a failure is a disaster
+  const CALLS = {
+    run: { off: 1, plan: 'run', icon: '🐂', name: 'Power run', boom: 0.18, risk: 0.08 },
+    keeper: { off: 1, plan: 'run', icon: '🏃', name: 'QB keeper', boom: 0.28, risk: 0.14 },
+    pass: { off: 1, plan: 'pass', icon: '✈️', name: 'Dropback pass', boom: 0.28, risk: 0.18 },
+    fade: { off: 1, plan: 'pass', icon: '🎯', name: 'Back-shoulder fade', boom: 0.36, risk: 0.2 },
+    quick: { off: 1, plan: 'quick', icon: '⏱️', name: 'Quick slant', boom: 0.16, risk: 0.1 },
+    screen: { off: 1, plan: 'quick', icon: '🪤', name: 'Screen', boom: 0.3, risk: 0.14 },
+    deep: { off: 1, plan: 'deep', icon: '🏹', name: 'Go route', boom: 0.6, risk: 0.34 },
+    pa: { off: 1, plan: 'deep', icon: '🎭', name: 'Play-action', boom: 0.45, risk: 0.26 },
+    blitz: { plan: 'blitz', icon: '⚡', name: 'All-out blitz', boom: 0.15, risk: 0.14 },
+    fire: { plan: 'blitz', icon: '🔥', name: 'Fire zone', boom: 0.02, risk: 0.08 },
+    box: { plan: 'box', icon: '🧱', name: 'Stack the box', boom: 0.12, risk: 0.04 },
+    spy: { plan: 'box', icon: '🕵️', name: 'QB spy', boom: 0, risk: 0 },
+    zone: { plan: 'zone', icon: '🕸️', name: 'Cover 2', boom: -0.08, risk: 0.02 },
+    prevent: { plan: 'zone', icon: '☂️', name: 'Prevent', boom: -0.22, risk: -0.06 },
+    man: { plan: 'man', icon: '🔒', name: 'Press man', boom: 0.1, risk: 0.06 },
+    robber: { plan: 'man', icon: '🥷', name: 'Robber', boom: 0, risk: 0.12 },
+  };
+  const OFF_CALLS = Object.keys(CALLS).filter(k => CALLS[k].off), DEF_CALLS = Object.keys(CALLS).filter(k => !CALLS[k].off);
+  // the offense's edge, call against call (about −3 to +3)
+  const LVS = {
+    run: { blitz: 1.5, fire: 1, box: -3, spy: -1, zone: 2.5, prevent: 3, man: 0, robber: -0.5 },
+    keeper: { blitz: 1, fire: -0.5, box: -1.5, spy: -3, zone: 1.5, prevent: 2.5, man: 2.5, robber: 0.5 },
+    pass: { blitz: -2, fire: -0.5, box: 2.5, spy: 1.5, zone: -0.5, prevent: 0.5, man: -0.5, robber: -0.5 },
+    fade: { blitz: 1, fire: 0, box: 1.5, spy: 1, zone: -2.5, prevent: -1.5, man: 2, robber: -1.5 },
+    quick: { blitz: 3, fire: 0.5, box: 0, spy: 0.5, zone: 0, prevent: 2, man: -3, robber: -2.5 },
+    screen: { blitz: 3, fire: -1.5, box: -1.5, spy: -2, zone: 1, prevent: 1, man: -1, robber: 1 },
+    deep: { blitz: -2, fire: 0, box: 2, spy: 1.5, zone: -3, prevent: -3, man: 1.5, robber: 2.5 },
+    pa: { blitz: -1.5, fire: -1, box: 3, spy: 2, zone: 0, prevent: -2.5, man: 1.5, robber: -2 },
+  };
+  // the moments: what the one with the ball sees (text), and the other (dtext)
   const MOMENTS = {
-    redzone: { side: 'off', name: 'Red zone', text: '1st & goal at their 8', base: 0.5 },
-    fourth: { side: 'off', name: '4th down', text: '4th & 2 at their 38', base: 0.56, punt: true },
-    drive: { side: 'off', name: 'Two-minute drill', text: 'Ball at your 30, the clock running', base: 0.42 },
-    goalline: { side: 'def', name: 'Goal-line stand', text: 'They have 1st & goal at your 6', base: 0.5 },
-    third: { side: 'def', name: '3rd down', text: 'They have 3rd & 7 at your 31', base: 0.45 },
-    last: { side: 'def', name: 'Their last drive', text: 'They have the ball at their 30, the clock running', base: 0.42 },
+    redzone: { name: 'Red zone', text: '1st & goal at their 8', dtext: 'They have 1st & goal at your 8', base: 0.5 },
+    fourth: { name: '4th down', text: '4th & 2 at their 38', dtext: "They're going for it: 4th & 2 at your 38", base: 0.52, kick: true },
+    third: { name: '3rd & long', text: '3rd & 9 at their 36', dtext: 'They have 3rd & 9 at your 36', base: 0.43 },
+    backed: { name: 'Backed up', text: '3rd & 6 at your own 4', dtext: "They're pinned: 3rd & 6 at their own 4", base: 0.46 },
+    sudden: { name: 'Sudden change', text: 'You just took the ball away: 1st & 10 at their 40', dtext: 'You just turned it over: they have 1st & 10 at your 40', base: 0.5 },
+    drive: { name: 'Two-minute drill', text: 'Ball at your 30, the clock running', dtext: 'They have it at their 30, the clock running', base: 0.45 },
   };
-  // when the moments come (quarter, seconds left in it) and what they are; the last one's kind waits for the score
-  function liveMoments(seed) {
-    const r = rng(seed ^ 0x5bd1e995), rnd = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1)), one = l => l[Math.floor(r() * l.length)];
-    return [{ q: 1, t: rnd(200, 600), kind: one(['redzone', 'fourth']) }, { q: 2, t: rnd(50, 160), kind: one(['goalline', 'third']) },
-      { q: 3, t: rnd(250, 620), kind: one(['fourth', 'redzone']) }, { q: 4, t: rnd(400, 640), kind: one(['goalline', 'third']) }, { q: 4, t: rnd(70, 115), kind: null }];
+  const OPEN_KINDS = ['redzone', 'fourth', 'third', 'backed', 'sudden'];
+  // 5 calls a side: one from each plan, and one more
+  function callMenu(r) {
+    const one = l => l[Math.floor(r() * l.length)], side = list => {
+      const plans = [...new Set(list.map(k => CALLS[k].plan))], out = plans.map(p => one(list.filter(k => CALLS[k].plan === p)));
+      return list.filter(k => out.includes(k) || k === out[4]).concat(one(list.filter(k => !out.includes(k))));
+    };
+    return { oc: side(OFF_CALLS), dc: side(DEF_CALLS) };
   }
-  const finalKind = diff => (diff > 0 ? 'last' : 'drive'); // diff: your score minus theirs when the last moment comes
-  const callsFor = kind => [...(MOMENTS[kind].side === 'off' ? OFF_CALLS : DEF_CALLS), ...(MOMENTS[kind].punt ? ['punt'] : [])];
-  // the chance the offense's call works against the defense's call
-  function callOdds(kind, o, d, offCards, defCards) {
-    const vs = VS[o]?.[d] || 0, mult = coachMult(coachOf(vs > 0 ? offCards : defCards));
-    const fit = (planGr(offCards, o, OFF_FIT[o]) - planGr(defCards, d, DEF_FIT[d])) * 0.005;
-    return Math.max(0.08, Math.min(0.92, MOMENTS[kind].base + vs * 0.06 * mult + fit));
+  // a bot game: 7 moments, the ball going back and forth; the last drive goes to whoever needs it (you, when it's tied)
+  // a player game: 8, four each and the same kinds in pairs; who commits first takes turns so it evens out on both sides
+  function liveMoments(seed, pvp = false) {
+    const r = rng(seed ^ 0x5bd1e995), rnd = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1)), one = l => l[Math.floor(r() * l.length)], menu = () => callMenu(r);
+    const A = r() < 0.5 ? 'home' : 'away', B = A === 'home' ? 'away' : 'home';
+    if (pvp) {
+      const k1 = one(OPEN_KINDS), k2 = one(OPEN_KINDS.filter(k => k !== k1)), T = [[1, rnd(560, 760), k1], [1, rnd(120, 360), k1], [2, rnd(118, 135), 'drive'], [2, rnd(45, 70), 'drive'], [3, rnd(560, 760), k2], [3, rnd(120, 360), k2], [4, rnd(118, 135), 'drive'], [4, rnd(40, 60), 'drive']];
+      return T.map(([q, t, kind], i) => { const off = i % 2 ? B : A, dfn = off === 'home' ? 'away' : 'home'; return { q, t, kind, off, first: i % 4 < 2 ? off : dfn, ...menu() }; });
+    }
+    const ks = [...OPEN_KINDS].sort(() => r() - 0.5);
+    return [[1, rnd(520, 780), ks[0]], [1, rnd(90, 300), ks[1]], [2, rnd(400, 650), ks[2]], [2, rnd(50, 100), 'drive'], [3, rnd(300, 620), ks[3]], [4, rnd(360, 620), ks[4]], [4, rnd(60, 105), 'drive']]
+      .map(([q, t, kind], i) => ({ q, t, kind, off: i === 6 ? null : i % 2 ? B : A, ...menu() }));
   }
-  // who scores on a call, and how it reads
-  function scorePlay(cards, abbr, call, yds) {
-    const nm = s => cards[s]?.n || `${abbr} backup`;
-    if (call === 'run') return { kind: 'run', who: ['RB'], text: `${nm('RB')} ${yds}-yd TD run` };
-    const to = call === 'deep' ? 'WR1' : call === 'quick' ? (yds % 2 ? 'TE' : 'WR2') : (yds % 2 ? 'WR1' : 'WR2');
-    return { kind: 'pass', who: ['QB', to], text: `${nm('QB')} ${yds}-yd TD pass to ${nm(to)}` };
+  const lastBall = diff => (diff > 0 ? 'away' : 'home'); // who gets a bot game's last drive (diff: your lead)
+  const callsFor = (m, off) => (off ? [...m.oc, ...(MOMENTS[m.kind].kick ? ['kick', 'punt'] : [])] : m.dc);
+  // a lineup's grade and style for a call (a QB keeper is about the QB's legs, a spy about the linebacker)
+  function callFit(C, key) {
+    const c = CALLS[key];
+    if (key === 'keeper') { const q = C.QB, legs = q ? Math.max(30, Math.min(105, 30 + (rushOf(q) || 0) / 10)) : BACKUP, f = fitOf(C, 'run', { OL: 0.6, RB: 0.4 }); return { g: 0.6 * legs + 0.4 * f.g, st: 0.4 * f.st + 0.6 * (q ? styleOf(q).run || 0 : 0) }; }
+    if (key === 'spy') return fitOf(C, 'box', { LB: 0.7, DL1: 0.15, DL2: 0.15 });
+    if (key === 'fade') return fitOf(C, 'pass', { QB: 0.4, WR1: 0.5, OL: 0.1 });
+    if (key === 'screen') return fitOf(C, 'quick', { RB: 0.5, QB: 0.2, TE: 0.15, WR2: 0.15 });
+    return fitOf(C, c.plan, c.off ? OFF_FIT[c.plan] : DEF_FIT[c.plan]);
   }
-  // a moment played out: { off, def (the two calls), ok (did the offense's call work), text, extras (scoring plays) }
-  // me / them: { cards, abbr, team: 'home' | 'away' }
-  // 🔎 pre-snap reads: what the bot's call looks like before the snap. The read is right READ_OK of the time, more with a
-  // better QB (reading the defense) or linebacker (reading the offense); otherwise it shows another call's look.
+  // the perks that matter on a call, for both lineups
+  function livePerks(x, offC, defC) { // x: { kind, o, d, offHome }
+    const out = { odds: 0, boom: 0, risk: 0, list: [] };
+    for (const [C, isOff] of [[offC, true], [defC, false]]) for (const c of Object.values(C)) {
+      const p = perkOf(c); if (!p || !p.on(x)) continue;
+      const plays = p.g === 'HC' ? p.both || isOff : p.g === 'ST' ? !isOff && !x.offHome : isOffPerk(p.key) === isOff;
+      if (!plays) continue;
+      out.odds += isOff ? p.odds : -p.odds; out.boom += isOff ? p.boom || 0 : 0; out.risk += p.risk || 0;
+      out.list.push({ icon: p.icon, name: p.name, who: c.n, off: isOff });
+    }
+    out.odds = Math.max(-0.2, Math.min(0.2, out.odds));
+    return out;
+  }
+  // the chance the offense's call works against the defense's
+  function callOdds(kind, o, d, offC, defC, offHome = true) {
+    const vs = LVS[o][d], mult = coachMult(coachOf(vs > 0 ? offC : defC)), a = callFit(offC, o), b = callFit(defC, d);
+    return Math.max(0.08, Math.min(0.92, MOMENTS[kind].base + vs * 0.11 * mult + (a.g - b.g) * 0.003 + (a.st - b.st) * 0.0045 + livePerks({ kind, o, d, offHome }, offC, defC).odds));
+  }
   const LOOKS = {
-    blitz: 'Safeties creeping down, linebackers walked up to the line', box: 'Eight in the box', zone: 'Two deep safeties, corners playing off', man: 'Corners pressed up on the receivers, one deep safety',
-    run: 'Heavy set: two tight ends and a fullback', pass: 'Four wide, shotgun', quick: 'Receivers bunched tight, a quick snap count', deep: 'Max protect: the back and tight end stay in to block',
+    blitz: 'Linebackers mugged up in the gaps, nobody deep', fire: 'A lineman standing up, ready to drop', box: 'Eight in the box', spy: 'A linebacker mirroring the QB', zone: 'Two deep safeties, corners playing off', prevent: 'Three safeties way back', man: 'Corners pressed up, one deep safety', robber: 'A safety creeping toward the middle',
+    run: 'Heavy set: two tight ends and a fullback', keeper: 'Empty backfield, the QB in shotgun', pass: 'Four wide, a clean pocket set', fade: 'One receiver alone on the boundary', quick: 'Receivers bunched tight, a fast count', screen: 'The back flexed wide, linemen light on their feet', deep: 'Max protect: everyone stays in to block', pa: 'Under center, the back lined up deep',
   };
-  const readOdds = (kind, cards) => Math.min(0.88, 0.6 + (cards[MOMENTS[kind].side === 'off' ? 'QB' : 'LB']?.gr ?? BACKUP) * 0.0028);
-  // the bot's (hidden) call for a moment, and the read you get of it
-  function liveRead(kind, myCards, rand = Math.random) {
-    const theirs = MOMENTS[kind].side === 'off' ? DEF_CALLS : OFF_CALLS, bot = theirs[Math.floor(rand() * 4)];
-    const others = theirs.filter(x => x !== bot), read = rand() < readOdds(kind, myCards) ? bot : others[Math.floor(rand() * others.length)];
-    return { bot, read };
+  // how often the side reading (their QB on offense, their linebacker on defense) reads the other's call right
+  const readOdds = (readerOff, cards) => Math.min(0.88, 0.6 + (cards[readerOff ? 'QB' : 'LB']?.gr ?? BACKUP) * 0.0028);
+  const liveRead = (call, menu, readerOff, cards, rand = Math.random) => { const rest = menu.filter(x => x !== call); return !CALLS[call] ? call : rand() < readOdds(readerOff, cards) ? call : rest[Math.floor(rand() * rest.length)]; };
+  // a bot's call: leans to what its cards do best
+  function botCall(menu, C, rand = Math.random) {
+    const w = menu.map(k => { const f = callFit(C, k); return Math.exp((f.g + 1.5 * f.st) / 22); }); let x = rand() * w.reduce((a, b) => a + b, 0);
+    return menu[w.findIndex(v => (x -= v) <= 0)] || menu[0];
   }
-  function liveResolve(m, call, me, them, rand = Math.random) {
-    const M = MOMENTS[m.kind], mineOff = M.side === 'off', rnd = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
-    const botCall = m.bot || (mineOff ? DEF_CALLS : OFF_CALLS)[Math.floor(rand() * 4)]; // (set ahead of time with its read)
-    const atk = mineOff ? me : them, dfn = mineOff ? them : me, extras = [], at = (dt = 0) => ({ q: m.q, t: Math.max(2, m.t - dt) });
-    const T = TACTICS, nm = (side, s) => side.cards[s]?.n || `${side.abbr} ${s === 'K' ? 'kicker' : 'backup'}`;
-    const td = (side, c, lo, hi, dt) => { const y = rnd(lo, hi), p = scorePlay(side.cards, side.abbr, c, y); extras.push({ team: side.team, pts: 7, yds: y, ...p, ...at(dt), note: '🎮' }); return p.text; };
-    const fg = (side, lo, hi, dt) => { const y = rnd(lo, hi); extras.push({ team: side.team, pts: 3, kind: 'fg', yds: y, who: ['K'], text: `${nm(side, 'K')} ${y}-yd field goal`, ...at(dt), note: '🎮' }); return `${y}-yd field goal`; };
-    if (call === 'punt') return { off: 'punt', def: botCall, ok: false, punt: true, text: '🦵 You punt it away. Nobody scores.', extras, good: null };
-    const o = mineOff ? call : botCall, d = mineOff ? botCall : call, p = callOdds(m.kind, o, d, atk.cards, dfn.cards), ok = rand() < p;
-    const vs = `${T.off[o].icon} ${T.off[o].name} vs ${T.def[d].icon} ${T.def[d].name}`;
-    let text;
-    const r = rand();
-    if (m.kind === 'redzone') text = ok ? `✅ ${td(atk, o, 1, 8)}!` : r < (o === 'deep' || o === 'pass' ? 0.3 : 0.18) ? `❌ Stopped, and ${nm(dfn, o === 'run' ? 'LB' : 'DB1')} comes up with the ball. No points.` : `❌ Stopped at the goal line. You settle for a ${fg(atk, 20, 27)}.`;
-    else if (m.kind === 'fourth') text = ok ? (r < 0.55 ? `✅ Converted, and the drive goes all the way: ${td(atk, o, 5, 38, 40)}!` : r < 0.85 ? `✅ Converted. The drive stalls later: ${fg(atk, 28, 45, 40)}.` : '✅ Converted, but the drive stalls and the punt goes in.')
-      : r < 0.4 ? `❌ Turned over on downs, and they take it the other way: ${fg(dfn, 30, 48, 90)}.` : r < 0.55 ? `❌ Turned over on downs, and they take it the other way: ${td(dfn, ['run', 'pass'][rnd(0, 1)], 8, 45, 90)}.` : '❌ Turned over on downs. Your defense holds after that.';
-    else if (m.kind === 'drive') text = ok ? `✅ ${td(atk, o, 6, 32, 50)}!` : r < 0.45 ? `❌ The drive stalls in range: ${fg(atk, 38, 52, 60)}.` : r < 0.65 ? `❌ Picked off by ${nm(dfn, 'DB1')}.` : '❌ The drive stalls. Nothing.';
-    else if (m.kind === 'goalline') text = ok ? `❌ They punch it in: ${td(atk, o, 1, 6)}.` : r < 0.3 ? `✅ Stuffed, and ${nm(dfn, 'LB')} takes it away!` : `✅ Held at the goal line. They kick a ${fg(atk, 20, 26)}.`;
-    else if (m.kind === 'third') text = ok ? (r < 0.6 ? `❌ They convert and score: ${td(atk, o, 4, 31, 40)}.` : `❌ They convert, then stall: ${fg(atk, 26, 40, 40)}.`) : r < 0.5 ? `✅ Off the field! They kick a ${fg(atk, 45, 50)}.` : '✅ Off the field! The long field goal misses.';
-    else text = ok ? `❌ They drive it down: ${td(atk, o, 5, 30, 50)}.` : r < 0.3 ? `✅ ${nm(dfn, 'DB2')} picks it off!` : '✅ Stopped on downs!';
-    return { off: o, def: d, ok, good: mineOff ? ok : !ok, odds: Math.round(100 * (mineOff ? p : 1 - p)), vs, text, extras };
+  // what can come of it: [chance, what]. TD / FG for the offense, TO a turnover, OFG / OTD the other team scores on the
+  // next drive, D6 a defensive touchdown, SF a safety
+  const RESULTS = {
+    redzone: { great: [[1, 'TD']], good: [[0.7, 'TD'], [0.3, 'FG']], bad: [[0.6, 'FG'], [0.4, '']], dis: [[0.75, 'TO'], [0.25, 'D6']] },
+    fourth: { great: [[1, 'TD']], good: [[0.45, 'TD'], [0.45, 'FG'], [0.1, '']], bad: [[0.4, 'OFG'], [0.6, '']], dis: [[0.35, 'OTD'], [0.2, 'D6'], [0.45, 'OFG']] },
+    third: { great: [[1, 'TD']], good: [[0.35, 'TD'], [0.65, 'FG']], bad: [[0.4, 'FG'], [0.6, '']], dis: [[0.75, 'TO'], [0.25, 'D6']] },
+    backed: { great: [[1, 'TD']], good: [[0.25, 'TD'], [0.45, 'FG'], [0.3, '']], bad: [[0.5, 'OFG'], [0.5, '']], dis: [[0.5, 'SF'], [0.3, 'D6'], [0.2, 'OTD']] },
+    sudden: { great: [[1, 'TD']], good: [[0.45, 'TD'], [0.55, 'FG']], bad: [[0.45, 'FG'], [0.55, '']], dis: [[0.8, 'TO'], [0.2, 'D6']] },
+    drive: { great: [[1, 'TD']], good: [[0.45, 'TD'], [0.5, 'FG'], [0.05, '']], bad: [[0.25, 'FG'], [0.75, '']], dis: [[0.75, 'TO'], [0.25, 'D6']] },
+  };
+  const TD_YDS = { redzone: [1, 8], fourth: [12, 38], third: [12, 36], backed: [60, 96], sudden: [14, 40], drive: [8, 45] }, FG_YDS = { redzone: [20, 27], fourth: [32, 48], third: [38, 53], backed: [34, 52], sudden: [34, 52], drive: [34, 54] };
+  // a moment played out. atk / dfn: { cards, abbr, team: 'home' | 'away' } → { off, def, ok, odds, tier, vs, text, perks, extras }
+  function liveResolve(m, o, d, atk, dfn, rand = Math.random) {
+    const rnd = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1)), one = l => l[Math.floor(rand() * l.length)], extras = [], M = MOMENTS[m.kind];
+    const nm = (sd, slot) => sd.cards[slot]?.n || `${sd.abbr} ${slot === 'K' ? 'kicker' : 'backup'}`, at = dt => ({ q: m.q, t: Math.max(2, m.t - dt), note: '🎮' });
+    const fg = (sd, [lo, hi], dt = 30) => { const y = rnd(lo, hi); extras.push({ team: sd.team, pts: 3, kind: 'fg', yds: y, who: ['K'], text: `${nm(sd, 'K')} ${y}-yd field goal`, ...at(dt) }); return `${y}-yd field goal`; };
+    const td = (sd, call, [lo, hi], dt = 20) => {
+      const y = rnd(lo, hi), run = call === 'run' || call === 'keeper', who = call === 'run' ? ['RB'] : call === 'keeper' ? ['QB'] : ['QB', { fade: 'WR1', deep: 'WR1', screen: 'RB', quick: one(['TE', 'WR2']), pa: one(['TE', 'WR1', 'WR2']), pass: one(['WR1', 'WR2', 'TE']) }[call]];
+      const text = run ? `${nm(sd, who[0])} ${y}-yd TD run` : `${nm(sd, 'QB')} ${y}-yd TD pass to ${nm(sd, who[1])}`;
+      extras.push({ team: sd.team, pts: 7, kind: run ? 'run' : 'pass', yds: y, who, text, ...at(dt) }); return text;
+    };
+    if (o === 'punt') return { off: o, def: d, ok: null, tier: 'punt', vs: '', text: `🦵 ${atk.abbr} punts. Nobody scores.`, perks: [], extras };
+    if (o === 'kick') { const ok = rand() < 0.5; return { off: o, def: d, ok, odds: 50, tier: 'kick', vs: '', text: ok ? `🦵 Good! ${atk.abbr}: ${fg(atk, [54, 57])}.` : `🦵 No good: ${atk.abbr} misses from 55.`, perks: [], extras }; }
+    const O = CALLS[o], D = CALLS[d], pk = livePerks({ kind: m.kind, o, d, offHome: atk.team === 'home' }, atk.cards, dfn.cards), p = callOdds(m.kind, o, d, atk.cards, dfn.cards, atk.team === 'home');
+    const boom = Math.max(0.03, Math.min(0.85, O.boom + D.boom + pk.boom)), risk = Math.max(0.02, Math.min(0.7, O.risk + D.risk + pk.risk)), u = rand(), ok = u < p;
+    const tier = ok ? (u < p * boom ? 'great' : 'good') : (u - p) / (1 - p) < risk ? 'dis' : 'bad';
+    let x = rand(), what = ''; for (const [c, w] of RESULTS[m.kind][tier]) { what = w; if ((x -= c) < 0) break; }
+    const run = O.plan === 'run', taker = run ? one(['LB', 'DL1']) : one(['DB1', 'DB2']);
+    const body = {
+      TD: () => `${atk.abbr}: ${td(atk, o, tier === 'great' && m.kind !== 'redzone' ? [Math.round((TD_YDS[m.kind][0] + TD_YDS[m.kind][1]) / 2), TD_YDS[m.kind][1]] : TD_YDS[m.kind])}!`,
+      FG: () => (ok ? `The drive stalls after that, and ${atk.abbr} kicks a ${fg(atk, FG_YDS[m.kind])}.` : `${atk.abbr} settles for a ${fg(atk, FG_YDS[m.kind])}.`),
+      '': () => (ok ? `But ${atk.abbr}'s drive dies after that.` : m.kind === 'fourth' ? `${atk.abbr} turns it over on downs.` : m.kind === 'backed' || m.kind === 'third' ? `${atk.abbr} punts.` : 'No points.'),
+      TO: () => (run ? `${nm(dfn, taker)} rips the ball out: ${dfn.abbr} ball, no points.` : `${nm(dfn, taker)} picks off ${nm(atk, 'QB')}. No points.`),
+      OFG: () => `${dfn.abbr} takes it the other way: ${fg(dfn, [28, 48], 35)}.`,
+      OTD: () => `${dfn.abbr} takes it the other way: ${td(dfn, one(['run', 'pass', 'quick', 'deep']), [6, 45], 35)}.`,
+      D6: () => { const y = rnd(18, 85), text = run ? `${nm(dfn, taker)} ${y}-yd fumble return TD` : `${nm(atk, 'QB')} picked off by ${nm(dfn, taker)}, ${y}-yd pick-six 🦅`; extras.push({ team: dfn.team, pts: 7, kind: 'def', who: [taker], text, ...(run ? { fumble: true } : { pick6: true }), ...at(8) }); return `${text}!`; },
+      SF: () => { extras.push({ team: dfn.team, pts: 2, kind: 'sf', who: [], text: `${dfn.abbr} defense: safety`, ...at(8) }); return `${nm(dfn, one(['DL1', 'DL2']))} gets there: safety, ${dfn.abbr}.`; },
+    }[what]();
+    return { off: o, def: d, ok, odds: Math.round(100 * p), tier, vs: `${O.icon} ${O.name} vs ${D.icon} ${D.name}`, text: body, perks: pk.list, extras };
   }
   // 🔄 a card's back: the game plans (and live calls) it powers, and by about how many points
   const slotsOf = g => SLOTS.filter(([, x]) => x === g).map(([s]) => s);
   function cardFits(c) {
     const mine = slotsOf(c.g), out = [];
-    for (const [side, FIT] of [['off', OFF_FIT], ['def', DEF_FIT]]) for (const [k, list] of Object.entries(FIT)) {
-      const at = mine.filter(s => list.includes(s)); if (!at.length) continue;
-      const st = styleOf(c)[k] || 0;
-      out.push({ side, key: k, name: TACTICS[side][k].name, icon: TACTICS[side][k].icon, pts: (c.gr + st - 65) * 0.06 / list.length, style: st, as: at.length < mine.length ? at.join('/') : '' });
+    for (const [side, FIT] of [['off', OFF_FIT], ['def', DEF_FIT]]) for (const [k, W] of Object.entries(FIT)) {
+      const at = mine.filter(s => W[s]); if (!at.length) continue;
+      const st = styleOf(c)[k] || 0, w = Math.max(...at.map(s => W[s]));
+      out.push({ side, key: k, name: TACTICS[side][k].name, icon: TACTICS[side][k].icon, pts: ((c.gr - 65) * FIT_G + st * FIT_ST) * w, style: st, as: at.length < mine.length ? at.join('/') : '' });
     }
     return out;
   }
 
-  const out = { sellValue, styleOf, mainStyle, planGr, STYLE_MAX, LEGENDS, legendCard, SEASONS, seasonPlan, seasonName, seasonPools, BOT_CAP, LOOKS, readOdds, liveRead, LIVE, MOMENTS, OFF_CALLS, DEF_CALLS, liveMoments, finalKind, callsFor, callOdds, liveResolve, cardFits, coachMult, OFF_FIT, DEF_FIT, avgGr, SEASON, seasonNow, seasonSpan, milestoneText, seasonCards, SLOTS, STAFF, REQUIRED, GROUPS, NAMES, RARITY, rarityOf, PACKS, DAILY, REWARD, GAME_CARD, TEAM_PACK, COLLECTION_PTS, makeCollections, openTeamPack, gameCard, photos, teamKey, SET_CAP, baseKey, TRADE_UP, TRADE_N, tradeUpCard, BACKUP, NO_COACH, HFA, BOTS, botOdds, botPay, COMP, compCost, compCheck, compBest, SEASON_REWARD, TACTICS, DEFAULT_PLAN, VS,
-    planOf, randomPlan, makePools, openPack, ratings, expected, simGame, makeBot, simSeason };
+  const out = { sellValue, styleOf, mainStyle, planGr, STYLE_MAX, LEGENDS, legendCard, SEASONS, seasonPlan, seasonName, seasonPools, BOT_CAP, LOOKS, readOdds, liveRead, LIVE, CALLS, LVS, MOMENTS, OFF_CALLS, DEF_CALLS, liveMoments, lastBall, callsFor, callFit, callOdds, livePerks, botCall, liveResolve, cardFits, PERKS, perkOf, weakStyle, planFit, fitOf, suitedPlan, coachMult, OFF_FIT, DEF_FIT, avgGr, SEASON, seasonNow, seasonSpan, milestoneText, seasonCards, SLOTS, STAFF, REQUIRED, GROUPS, NAMES, RARITY, rarityOf, PACKS, DAILY, REWARD, GAME_CARD, TEAM_PACK, COLLECTION_PTS, makeCollections, openTeamPack, gameCard, photos, teamKey, SET_CAP, baseKey, TRADE_UP, TRADE_N, tradeUpCard, BACKUP, NO_COACH, HFA, BOTS, botOdds, botPay, COMP, compCost, compCheck, compBest, SEASON_REWARD, TACTICS, DEFAULT_PLAN, VS,
+    planOf, randomPlan, makePools, openPack, ratings, expected, simGame, makeBot, simSeason, finishRun };
   if (typeof module !== 'undefined' && module.exports) module.exports = out; else root.VM_UT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
